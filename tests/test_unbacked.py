@@ -98,6 +98,14 @@ def test_a_file_in_use_that_was_never_saved_is_missing(machine, tmp_path):
     assert (result["v"].status, result["v"].missing, result["v"].recent) == ("PARTIAL", [database], [new])
 
 
+def test_birth_times(tmp_path):
+    before = time.time() - 1
+    made = write(tmp_path / "a")
+    os.utime(made, (0, 0))
+    found, nothing = u.birth_times([made, str(tmp_path / "none")])
+    assert before < found < time.time() + 1 and nothing is None
+
+
 def test_unknown_age_counts_as_missing(machine, tmp_path, monkeypatch):
     write(tmp_path / "v/a")
     monkeypatch.setattr(u, "birth_times", lambda paths: [None] * len(paths))

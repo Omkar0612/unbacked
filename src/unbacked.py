@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import datetime as dt
 import fnmatch
 import functools
@@ -10,6 +11,7 @@ import os
 import re
 import socket
 import stat
+import struct
 import subprocess
 import sys
 from collections import Counter
@@ -189,18 +191,21 @@ def scan(items: list[Item], ignore: Iterable[str] = ()) -> dict[str, tuple[Item,
 
 
 def birth_times(paths: list[str]) -> list[float | None]:
-    """When each file was made. None if this system or disk does not keep it. Python cannot ask Linux for it, the `stat` command can."""
-    times: list[float | None] = []
+    """When each file was made. None if this system or disk does not keep it."""
     if sys.platform == "darwin":
         return [os.lstat(p).st_birthtime if os.path.lexists(p) else None for p in paths]
-    for start in range(0, len(paths), 500):
-        part = paths[start:start + 500]
-        try:
-            done = subprocess.run(["stat", "--printf", "%.6W\\n", "--", *part], capture_output=True, text=True)
-            found = [float(n) or None if re.fullmatch(r"[\d.]+", n) else None for n in done.stdout.split()]
-        except FileNotFoundError:
-            found = []
-        times += found if len(found) == len(part) else [None] * len(part)
+    try:
+        # Python has no way to ask Linux for this yet, but the C library does. See "man 2 statx".
+        statx = ctypes.CDLL(None, use_errno=True).statx
+    except AttributeError:
+        return [None] * len(paths)
+    here, no_follow, birth_time = -100, 0x100, 0x800
+    times: list[float | None] = []
+    for path in paths:
+        answer = ctypes.create_string_buffer(256)
+        failed = statx(here, os.fsencode(path), no_follow, birth_time, answer)
+        mask, seconds, nanoseconds = (struct.unpack_from(kind, answer, at)[0] for kind, at in (("I", 0), ("q", 80), ("I", 88)))
+        times.append(None if failed or not mask & birth_time else seconds + nanoseconds / 1e9)
     return times
 
 
