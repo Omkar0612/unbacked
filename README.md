@@ -24,7 +24,7 @@ OK  In the latest backup
 2 of 4 need attention.
 ```
 
-Files made after the backup are listed as such. A file that was there before it, such as a database in use, counts as missing.
+A file that was there before the backup, such as a database in use, counts as missing. Files made after it are listed under `MOSTLY`. Some programs replace a file each time they save it, and then it looks new. So if the same file is still listed there after the next backup, your backup leaves it out.
 
 The names above are made up.
 

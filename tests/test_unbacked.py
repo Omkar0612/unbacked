@@ -98,6 +98,30 @@ def test_a_file_in_use_that_was_never_saved_is_missing(machine, tmp_path):
     assert (result["v"].status, result["v"].missing, result["v"].recent) == ("PARTIAL", [database], [new])
 
 
+def test_a_replaced_file(machine, tmp_path):
+    """Found in review: a program that saves by replacing the file makes it look new."""
+    saved, old = write(tmp_path / "v/a"), write(tmp_path / "v/state.db")
+    env = write(tmp_path / "stack/.env")
+    time.sleep(0.05)
+    when = dt.datetime.now().astimezone()
+    time.sleep(0.05)
+    for file in (old, env):
+        os.replace(write(tmp_path / "next", "new"), file)
+    machine([container("app", ("volume", tmp_path / "v", "/v"), ("bind", env, "/e"))])
+    items = u.docker_items()
+    u.compare(items, u.scan(items), [u.Backup("b", when, [saved])], [], dt.timedelta(days=2), when)
+    assert [(i.status, i.recent) for i in items] == [("MOSTLY", [old]), ("MISSING", [env])]
+
+
+def test_a_list_needs_full_paths(machine, tmp_path, monkeypatch, capsys):
+    write(tmp_path / "v/a")
+    monkeypatch.chdir(tmp_path)
+    machine([container("app", ("volume", tmp_path / "v", "/v"))])
+    assert u.main(["--files", write(tmp_path / "list.txt", "v/a\n")]) == 2
+    assert "start with a /" in capsys.readouterr().err
+    assert u.main(["--files", write(tmp_path / "list.txt", "v/a\n/other\n")]) == 1
+
+
 def test_birth_times(tmp_path):
     before = time.time() - 1
     made = write(tmp_path / "a")
