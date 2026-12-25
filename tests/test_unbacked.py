@@ -78,6 +78,60 @@ def test_a_file_counts_for_the_newest_backup_that_has_it(machine, tmp_path):
     assert (items[0].status, items[0].oldest) == ("OLD", old)
 
 
+def test_a_file_in_use_that_was_never_saved_is_missing(machine, tmp_path):
+    """Found in review: a database changes all the time, so "changed after the backup" must not excuse it."""
+    saved = write(tmp_path / "v/a")
+    database = write(tmp_path / "v/app.db")
+    write(tmp_path / "live/app.db")
+    time.sleep(0.05)
+    when = dt.datetime.now().astimezone()
+    time.sleep(0.05)
+    for file in (database, tmp_path / "live/app.db"):
+        with open(file, "a") as f:
+            f.write("more")
+    new = write(tmp_path / "v/new.txt")
+    machine([container("app", ("volume", tmp_path / "v", "/v"), ("volume", tmp_path / "live", "/l"))])
+    items = u.docker_items()
+    u.compare(items, u.scan(items), [u.Backup("b", when, [saved])], [], dt.timedelta(days=2), when)
+    result = {i.name: i for i in items}
+    assert result["live"].status == "MISSING"
+    assert (result["v"].status, result["v"].missing, result["v"].recent) == ("PARTIAL", [database], [new])
+
+
+def test_unknown_age_counts_as_missing(machine, tmp_path, monkeypatch):
+    write(tmp_path / "v/a")
+    monkeypatch.setattr(u, "birth_times", lambda paths: [None] * len(paths))
+    machine([container("app", ("volume", tmp_path / "v", "/v"))])
+    assert check([], later=False, age=dt.timedelta(hours=1))["v"].status == "MISSING"
+
+
+def test_links(machine, tmp_path):
+    real = write(tmp_path / "real/settings.ini")
+    (tmp_path / "link.ini").symlink_to(real)
+    (tmp_path / "moved").symlink_to(tmp_path / "real")
+    machine([container("app", ("bind", tmp_path / "link.ini", "/settings.ini"))])
+    assert list(check([str(tmp_path / "link.ini")]).values())[0].status == "MISSING", "only the link was saved"
+    assert list(check([real]).values())[0].status == "OK"
+    assert list(check([str(tmp_path / "moved/settings.ini")]).values())[0].status == "OK", "saved through a link"
+
+
+def test_nothing_found_is_not_good_news(machine, tmp_path, capsys):
+    listing = write(tmp_path / "list.txt")
+    machine([], [])
+    assert u.main(["--files", listing]) == 2
+    assert "no containers" in capsys.readouterr().err
+
+
+def test_a_volume_that_is_not_mounted(machine, tmp_path, monkeypatch):
+    (tmp_path / "nas").mkdir()
+    machine([], ["nas", "odd"])
+    plain = u.run
+    details = [{"Name": "nas", "Mountpoint": str(tmp_path / "nas"), "Options": {"type": "nfs", "device": ":/x"}},
+               {"Name": "odd", "Mountpoint": ""}]
+    monkeypatch.setattr(u, "run", lambda *c: json.dumps(details) if c[1:3] == ("volume", "inspect") else plain(*c))
+    assert {n: i.status for n, i in check([]).items()} == {"nas": "UNKNOWN", "odd": "UNKNOWN"}
+
+
 def test_similar_names_are_not_mixed_up(machine, tmp_path):
     other = write(tmp_path / "data-old/a")
     write(tmp_path / "data/a")
@@ -118,7 +172,9 @@ def test_what_is_listed(machine, tmp_path, monkeypatch):
                   ("bind", "/etc/localtime", "/etc/localtime"), ("bind", "/", "/host"), ("tmpfs", "", "/t"), running=False),
         container("a", ("bind", tmp_path / "outer", "/o"), ("bind", tmp_path / "outer/inner", "/i")),
     ], ["db", "spare", random])
-    items = {i.name: i for i in u.docker_items()}
+    skipped = set()
+    items = {i.name: i for i in u.docker_items(skipped=skipped)}
+    assert skipped == {"/var/run/docker.sock", "/etc/localtime", "/"}
     assert set(items) == {"db", "spare", "shop: compose.yml", "shop: .env", str(tmp_path / "outer")}
     assert items["db"].containers == ["db", "stopped"] and items["db"].database == "PostgreSQL"
     assert items["spare"].containers == []

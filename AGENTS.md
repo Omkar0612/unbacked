@@ -1,6 +1,6 @@
 # Working on unbacked
 
-unbacked compares the files Docker uses with the files in a backup. The rule for every decision: **never say that something is backed up unless its files were seen in the backup.** When it cannot tell, the answer is `UNKNOWN`.
+unbacked compares the files Docker uses with the files in a backup. The rule for every decision: **never say that something is backed up unless its files were seen in the backup.** When it cannot tell, the answer is `UNKNOWN` or `MISSING`, and nothing is left out without saying so.
 
 ## Commands
 

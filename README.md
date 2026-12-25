@@ -24,6 +24,8 @@ OK  In the latest backup
 2 of 4 need attention.
 ```
 
+Files made after the backup are listed as such. A file that was there before it, such as a database in use, counts as missing.
+
 The names above are made up.
 
 ## Install
@@ -60,13 +62,14 @@ You can give several at once. A file counts as backed up if any of them has it.
 | `--docker podman` | You use Podman |
 | `--json` | You want to send the result to monitoring |
 
-Exit code: `0` everything is backed up, `1` something is missing, partial or old, `2` something could not be checked. So a nightly `unbacked --restic || send-me-a-message` works.
+Exit code: `0` nothing is missing, `1` something is missing, partial or old, `2` something could not be checked. So a nightly `unbacked --restic || send-me-a-message` works.
 
 ## What it does not tell you
 
 - **Whether the backup restores.** It checks that the files are there, not that they are intact. Use `restic check` or `borg check`, and try a restore now and then.
 - **Whether the files are current.** It goes by names and by the time of the backup, not by content.
-- **Data outside Docker.** It looks at volumes, mounted folders, and compose files with their `.env`. Folders from the system itself, such as `/etc/localtime`, are skipped.
+- **How old a list from a pipe is.** With `--files -` it cannot call a backup old. With a list in a file, it uses the time of that file.
+- **Data outside Docker.** It looks at volumes, mounted folders, and compose files with their `.env`. Folders from the system itself, such as `/etc/localtime`, are skipped, and the report names them.
 - **Docker Desktop on Mac and Windows.** Volumes live in a virtual machine there, so they show as `UNKNOWN`.
 
 **Status:** every change is tested with real Docker, PostgreSQL, restic and Borg. It is new, so reports from real servers are very welcome.

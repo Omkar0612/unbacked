@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import fnmatch
+import functools
 import json
 import os
 import re
@@ -32,9 +33,9 @@ DATABASES = {
     "/bitnami/mysql": "MySQL",
     "/bitnami/mongodb": "MongoDB",
 }
-# Parts of the system that people mount into containers. They are not anyone's data.
-SYSTEM = ("/proc", "/sys", "/dev", "/run", "/var/run", "/tmp", "/lib/modules", "/usr", "/var/lib/docker", "/var/log",
-          "/etc/localtime", "/etc/timezone", "/etc/passwd", "/etc/group", "/etc/machine-id", "/etc/ssl", "/etc/hosts",
+# Parts of the system that people mount into containers. They are not anyone's data. The report says which were skipped.
+SYSTEM = ("/proc", "/sys", "/dev", "/run", "/var/run", "/lib/modules", "/var/lib/docker", "/usr/share/zoneinfo", "/usr/bin/docker",
+          "/etc/localtime", "/etc/timezone", "/etc/passwd", "/etc/group", "/etc/machine-id", "/etc/ssl/certs", "/etc/hosts",
           "/etc/resolv.conf", "/etc/os-release")
 
 
@@ -54,6 +55,10 @@ class Item:
     size: int = 0
     unreadable: int = 0
     missing: list[str] = field(default_factory=list)
+    recent: list[str] = field(default_factory=list)  # not in the backup, but made after it
+    created: float | None = None
+    newest: dt.datetime | None = None  # the latest backup that holds any of it
+    remote: bool = False  # a volume that is only there while a container mounts it
     oldest: dt.datetime | None = None  # the backup that holds the part that was saved longest ago
     status: str = ""
 
@@ -83,11 +88,14 @@ def is_under(path: str, folder: str) -> bool:
     return path == folder or path.startswith(folder.rstrip("/") + "/")
 
 
-def docker_items(docker: str = "docker") -> list[Item]:
+def docker_items(docker: str = "docker", skipped: set[str] | None = None) -> list[Item]:
+    """Lists what Docker uses. Folders of the system itself go into `skipped`."""
     items: dict[str, Item] = {}
 
     def add(path: str, kind: str, name: str, container: str = "") -> Item:
-        item = items.setdefault(path, Item(path, kind, name))
+        # Backup tools save a link as a link, so what counts is the place it points to.
+        path = os.path.realpath(path) if path else ""
+        item = items.setdefault(path or name, Item(path, kind, name))
         if container and container not in item.containers:
             item.containers.append(container)
         return item
@@ -99,10 +107,14 @@ def docker_items(docker: str = "docker") -> list[Item]:
             source, target = mount.get("Source") or "", mount.get("Destination") or ""
             if mount["Type"] == "volume":
                 item = add(source, "volume", mount.get("Name") or source, name)
-            elif mount["Type"] == "bind" and source != "/" and not any(is_under(source, s) for s in SYSTEM):
-                item = add(source, "folder", source, name)
-            else:
+            elif mount["Type"] != "bind":
                 continue
+            elif source == "/" or any(is_under(source, s) for s in SYSTEM):
+                if skipped is not None:
+                    skipped.add(source)
+                continue
+            else:
+                item = add(source, "folder", source, name)
             for folder, database in DATABASES.items():
                 if is_under(target, folder) and container["State"].get("Running"):
                     item.database = database
@@ -117,12 +129,18 @@ def docker_items(docker: str = "docker") -> list[Item]:
 
     volumes = run(docker, "volume", "ls", "--quiet").split()
     for volume in json.loads(run(docker, "volume", "inspect", *volumes)) if volumes else []:
+        path = os.path.realpath(volume["Mountpoint"]) if volume.get("Mountpoint") else ""
         # A volume with a random name that no container uses is a leftover, not data someone chose to keep.
-        if volume["Mountpoint"] not in items and not re.fullmatch(r"[0-9a-f]{64}", volume["Name"]):
-            add(volume["Mountpoint"], "volume", volume["Name"])
+        if (path or volume["Name"]) not in items and re.fullmatch(r"[0-9a-f]{64}", volume["Name"]):
+            continue
+        item = add(path, "volume", volume["Name"])
+        item.remote = bool((volume.get("Options") or {}).get("device"))
 
+    if not items:
+        raise Stop(f"{docker} has no containers with data and no volumes. If you run it without root, run unbacked without sudo. "
+                   "For Podman, add --docker podman")
     # A folder inside another one that is also listed would be counted twice.
-    return [i for i in items.values() if not any(i is not o and is_under(i.path, o.path) for o in items.values())]
+    return [i for i in items.values() if not any(i is not o and o.path and is_under(i.path, o.path) for o in items.values())]
 
 
 def scan(items: list[Item], ignore: Iterable[str] = ()) -> dict[str, tuple[Item, float]]:
@@ -152,6 +170,7 @@ def scan(items: list[Item], ignore: Iterable[str] = ()) -> dict[str, tuple[Item,
 
         try:
             info = os.stat(item.path)
+            item.created = birth_times([item.path])[0]
         except FileNotFoundError:
             item.status = "UNKNOWN"
             continue
@@ -164,7 +183,25 @@ def scan(items: list[Item], ignore: Iterable[str] = ()) -> dict[str, tuple[Item,
                     add(os.path.join(folder, name), item)
         elif stat.S_ISREG(info.st_mode):
             add(item.path, item)
+        if item.remote and not item.files:
+            item.status = "UNKNOWN"
     return found
+
+
+def birth_times(paths: list[str]) -> list[float | None]:
+    """When each file was made. None if this system or disk does not keep it. Python cannot ask Linux for it, the `stat` command can."""
+    times: list[float | None] = []
+    if sys.platform == "darwin":
+        return [os.lstat(p).st_birthtime if os.path.lexists(p) else None for p in paths]
+    for start in range(0, len(paths), 500):
+        part = paths[start:start + 500]
+        try:
+            done = subprocess.run(["stat", "--printf", "%.6W\\n", "--", *part], capture_output=True, text=True)
+            found = [float(n) or None if re.fullmatch(r"[\d.]+", n) else None for n in done.stdout.split()]
+        except FileNotFoundError:
+            found = []
+        times += found if len(found) == len(part) else [None] * len(part)
+    return times
 
 
 # --- What the backups hold --------------------------------------------------------------------------------------
@@ -232,7 +269,7 @@ def borg(repository: str, host: str) -> list[Backup]:
 def file_list(name: str) -> list[Backup]:
     """A text file with one path on each line, for every other backup tool."""
     if name == "-":
-        return [Backup("standard input", dt.datetime.now().astimezone(), (line.rstrip("\n") for line in sys.stdin))]
+        return [Backup("standard input (its age is not known), read", dt.datetime.now().astimezone(), (line.rstrip("\n") for line in sys.stdin))]
     try:
         with open(name, errors="surrogateescape") as f:
             content = f.read().splitlines()
@@ -249,19 +286,34 @@ def compare(items: list[Item], files: dict[str, tuple[Item, float]], backups: li
             max_age: dt.timedelta, now: dt.datetime) -> None:
     waiting = dict(files)
     backups = sorted(backups, key=lambda b: b.time, reverse=True)
+    # A backup can hold the same folder under a path that goes through a link, such as a moved /var/lib/docker.
+    real_folder = functools.lru_cache(maxsize=100_000)(os.path.realpath)
     for backup in backups:  # newest first, so that each file counts for the newest backup that has it
         for path in backup.paths:
             for inside, outside in maps:
                 if is_under(path, inside):
                     path = outside.rstrip("/") + path[len(inside.rstrip("/")):]
                     break
+            if path not in waiting:
+                folder, name = os.path.split(path)
+                path = os.path.join(real_folder(folder), name)
             if path in waiting:
                 item, _ = waiting.pop(path)
                 item.oldest = backup.time
-    newest = backups[0].time.timestamp()
-    for path, (item, changed) in waiting.items():
-        if changed < newest:  # a file that changed after the last backup could not be in it yet
-            item.missing.append(path)
+                item.newest = item.newest or backup.time
+    latest = backups[0].time
+
+    def last_chance(item: Item) -> float:
+        """With several backup jobs, a file could only be in the job that saves its folder."""
+        return (item.newest or latest).timestamp()
+
+    # A file that changed after the last backup may still have been there before it, for example a database in use.
+    # Only a file that was made later has a reason not to be in it. If that is not known, it counts as missing.
+    changed_since = [path for path, (item, changed) in waiting.items() if changed >= last_chance(item)]
+    recent = {path for path, made in zip(changed_since, birth_times(changed_since))
+              if made and made > last_chance(waiting[path][0])}
+    for path, (item, _) in waiting.items():
+        (item.recent if path in recent else item.missing).append(path)
     for item in items:
         if item.status:
             continue
@@ -270,7 +322,7 @@ def compare(items: list[Item], files: dict[str, tuple[Item, float]], backups: li
         elif not item.files:
             item.status = "EMPTY"
         elif item.oldest is None:
-            item.status = "MISSING" if item.missing else "NEW"
+            item.status = "NEW" if not item.missing and item.created and item.created > last_chance(item) else "MISSING"
         elif item.missing:
             item.status = "PARTIAL"
         elif now - item.oldest > max_age:
@@ -288,6 +340,7 @@ MEANING = {
     "UNKNOWN": "Could not be checked",
     "NEW": "Made after the latest backup",
     "OK": "In the latest backup",
+    "EMPTY": "No files at all. Is this really where the app keeps its data?",
 }
 BAD = ("MISSING", "PARTIAL", "OLD")
 
@@ -319,7 +372,7 @@ def printable(text: str) -> str:
     return "".join(c if c.isprintable() else "?" for c in text)
 
 
-def report(items: list[Item], backups: list[Backup], now: dt.datetime) -> str:
+def report(items: list[Item], backups: list[Backup], now: dt.datetime, skipped: Iterable[str] = ()) -> str:
     out = [f"Checked against {len(backups)} backup{'' if len(backups) == 1 else 's'}: " + ", ".join(
         f"{b.label} from {b.time:%Y-%m-%d %H:%M}" for b in sorted(backups, key=lambda b: b.time, reverse=True)), ""]
     for status, meaning in MEANING.items():
@@ -335,17 +388,24 @@ def report(items: list[Item], backups: list[Backup], now: dt.datetime) -> str:
                 out.append(f"      {item.path}")
             if status == "PARTIAL":
                 out.append(f"      {len(item.missing):,} missing: {', '.join(where_missing(item))}")
+            if item.recent and status != "NEW":
+                shown = ", ".join(os.path.relpath(p, item.path) for p in item.recent[:3])
+                out.append(f"      {count(len(item.recent), 'file')} made after the backup, so not in it yet: {shown}")
             if status == "OLD" and item.oldest:
                 out.append(f"      last backed up {(now - item.oldest).days} days ago")
             if status == "UNKNOWN":
                 out.append("      " + ("no permission to read it, try sudo" if item.unreadable else
+                                       "it is only there while a container uses it" if item.remote else
                                        "not on this machine. Docker Desktop keeps volumes in a virtual machine"))
             if item.database and status in ("OK", "OLD", "PARTIAL"):
                 out.append(f"      {item.database} files, copied while it was running, may not restore. Back up a dump as well.")
         out.append("")
-    empty = sum(i.status == "EMPTY" for i in items)
+    if skipped:
+        out += ["Skipped, because they belong to the system: " + ", ".join(sorted(skipped)), ""]
     bad = sum(i.status in BAD for i in items)
-    out.append(f"{bad} of {len(items) - empty} need attention." if bad else "Everything that could be checked is in a backup.")
+    unknown = sum(i.status == "UNKNOWN" for i in items)
+    summary = [f"{bad} of {len(items)} need attention."] if bad else [] if unknown else ["Nothing is missing."]
+    out.append(" ".join(summary + ([f"{unknown} could not be checked."] if unknown else [])))
     return printable_lines(out)
 
 
@@ -359,7 +419,7 @@ def as_json(items: list[Item], backups: list[Backup]) -> str:
         "items": [{
             "status": i.status, "name": i.name, "kind": i.kind, "path": i.path, "containers": i.containers,
             "database": i.database or None, "files": i.files, "bytes": i.size, "missing": len(i.missing),
-            "missing_examples": i.missing[:10], "last_backup": i.oldest.isoformat() if i.oldest else None,
+            "missing_examples": i.missing[:10], "made_after_backup": len(i.recent), "last_backup": i.oldest.isoformat() if i.oldest else None,
         } for i in items],
     }, indent=2)
 
@@ -379,7 +439,7 @@ def parse_map(text: str) -> tuple[str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="unbacked", description=__doc__, epilog="Exit code: 0 everything is backed up, "
+    parser = argparse.ArgumentParser(prog="unbacked", description=__doc__, epilog="Exit code: 0 nothing is missing, "
                                      "1 something is missing, partial or old, 2 something could not be checked.")
     source = parser.add_argument_group("backups to look in (give at least one, each can be repeated)")
     source.add_argument("--restic", action="append", nargs="?", const="", default=[], metavar="REPO",
@@ -403,12 +463,13 @@ def main(argv: list[str] | None = None) -> int:
         backups = [b for r in args.restic for b in restic(r, args.host)]
         backups += [b for r in args.borg for b in borg(r, args.host)]
         backups += [b for f in args.files for b in file_list(f)]
-        items = docker_items(args.docker)
+        skipped: set[str] = set()
+        items = docker_items(args.docker, skipped)
         compare(items, scan(items, args.ignore), backups, args.map, args.max_age, now)
     except Stop as e:
         print(f"unbacked: {printable(str(e))}", file=sys.stderr)
         return 2
-    print(as_json(items, backups) if args.json else report(items, backups, now))
+    print(as_json(items, backups) if args.json else report(items, backups, now, skipped))
     statuses = {i.status for i in items}
     return 1 if statuses & set(BAD) else 2 if "UNKNOWN" in statuses else 0
 

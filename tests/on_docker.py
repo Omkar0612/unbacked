@@ -67,6 +67,12 @@ try:
         f.write(sh("find", *saved, "-type", "f", "-not", "-path", "*/uploads/*"))
     assert ask("--files", listing) == (1, expected)
 
+    # A file that the backup leaves out stays missing while the app keeps changing it.
+    sh("docker", "start", names[1])
+    time.sleep(1.5)
+    sh("docker", "exec", names[1], "sh", "-c", "echo more >> /more/b; echo new > /files/new")
+    assert ask("--restic") == (1, expected)
+
     # A second job that covers the rest makes the answer good.
     sh("restic", "backup", where[volumes[2]], f"{root}/config/uploads")
     code, found = ask("--restic")
