@@ -125,7 +125,6 @@ def test_a_list_needs_full_paths(machine, tmp_path, monkeypatch, capsys):
 def test_birth_times(tmp_path):
     before = time.time() - 1
     made = write(tmp_path / "a")
-    os.utime(made, (0, 0))
     found, nothing = u.birth_times([made, str(tmp_path / "none")])
     assert before < found < time.time() + 1 and nothing is None
 
