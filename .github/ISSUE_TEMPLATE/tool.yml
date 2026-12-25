@@ -1,0 +1,15 @@
+name: Support my backup tool
+description: Ask for a tool that unbacked cannot read yet
+labels: [enhancement]
+body:
+  - type: input
+    id: tool
+    attributes:
+      label: Which tool and version
+    validations: { required: true }
+  - type: textarea
+    id: listing
+    attributes:
+      label: How it lists the files in a backup
+      description: The command, and a few lines of what it prints. With this, anyone can add support.
+      render: text

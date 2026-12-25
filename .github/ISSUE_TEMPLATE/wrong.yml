@@ -1,0 +1,22 @@
+name: Wrong answer
+description: unbacked says something is missing when it is not, or the other way round
+labels: [bug]
+body:
+  - type: textarea
+    id: output
+    attributes:
+      label: What unbacked printed
+      description: The part that is wrong is enough. Remove private names.
+      render: text
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes:
+      label: What is really the case, and how you know
+    validations: { required: true }
+  - type: input
+    id: setup
+    attributes:
+      label: Your setup
+      placeholder: Debian 13, Docker 29, restic 0.18 in a container
+    validations: { required: true }

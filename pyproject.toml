@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "unbacked"
+description = "Shows which Docker data on your server is missing from your latest backup"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Omkar Parab" }]
+requires-python = ">=3.9"
+keywords = ["docker", "backup", "restic", "borg", "volumes", "self-hosted", "homelab"]
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://github.com/Omkar0612/unbacked"
+
+[project.scripts]
+unbacked = "unbacked:main"
+
+[tool.hatch.version]
+path = "src/unbacked.py"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["src/unbacked.py"]
+sources = ["src"]
