@@ -262,7 +262,7 @@ def borg(repository: str, host: str) -> list[Backup]:
         found = json.loads(run("borg", "-r", repository, "repo-list", "--json", "--format", "{hostname}"))["archives"]
     else:
         found = json.loads(run("borg", "list", "--json", "--format", "{hostname}", repository))["archives"]
-    newest: dict[str, dict] = {}
+    for archive in found:  # Borg 2 calls the start time "time"        archive.setdefault("start", archive.get("time", ""))    newest: dict[str, dict] = {}
     for archive in only_this_host(found, host, "borg"):
         job = re.sub(r"[-_.:T\d]+$", "", archive["name"])  # "docker-2026-12-25" and "docker-2026-12-26" are one job
         if job not in newest or parse_time(archive["start"]) > parse_time(newest[job]["start"]):
