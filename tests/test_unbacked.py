@@ -311,7 +311,7 @@ def test_tar_without_a_backup_container(machine, tmp_path, capsys):
     machine([container("app", ("volume", tmp_path / "good", "/backup/app"))], ["good"])
     archive = make_tar(tmp_path / "backup.tar.gz", ["./backup/app/a.txt"])
     assert u.main(["--tar", archive]) == 0
-    assert "1 of 1 OK" in capsys.readouterr().out
+    assert "Nothing is missing." in capsys.readouterr().out
 
 
 def test_tar_paths(tmp_path):
