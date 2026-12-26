@@ -260,7 +260,7 @@ def test_borg(monkeypatch):
 
 def test_borg2(monkeypatch):
     # Borg 2 archives in a series share a name, so the newest is picked by start time and read by id.
-    archives = [{"name": "docker", "id": i, "start": s, "hostname": "box"} for i, s in [
+    archives = [{"name": "docker", "id": i, "time": s, "hostname": "box"} for i, s in [
         ("aaaa", "2026-12-01T03:00:00.000000"), ("bbbb", "2026-12-02T03:00:00.000000")]]
     commands = []
 
