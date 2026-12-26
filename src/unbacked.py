@@ -53,6 +53,7 @@ class Item:
     name: str
     containers: list[str] = field(default_factory=list)
     database: str = ""
+    sqlite: list[str] = field(default_factory=list)  # backed up files that SQLite still has open
     files: int = 0
     size: int = 0
     unreadable: int = 0
@@ -291,6 +292,8 @@ def file_list(name: str) -> list[Backup]:
 def compare(items: list[Item], files: dict[str, tuple[Item, float]], backups: list[Backup], maps: list[tuple[str, str]],
             max_age: dt.timedelta, now: dt.datetime) -> None:
     waiting = dict(files)
+    # A wal or journal file beside a database shows SQLite still has it open.
+    live = {p[:-len(s)] for p in files for s in ("-wal", "-journal") if p.endswith(s)}
     backups = sorted(backups, key=lambda b: b.time, reverse=True)
     # A backup can hold the same folder under a path that goes through a link, such as a moved /var/lib/docker.
     real_folder = functools.lru_cache(maxsize=100_000)(os.path.realpath)
@@ -310,6 +313,8 @@ def compare(items: list[Item], files: dict[str, tuple[Item, float]], backups: li
                 path = os.path.join(real_folder(folder), name)
             if path in waiting:
                 item, _ = waiting.pop(path)
+                if path in live:
+                    item.sqlite.append(path)
                 item.oldest = backup.time
                 item.newest = item.newest or backup.time
         if relative and not absolute:
@@ -415,6 +420,10 @@ def report(items: list[Item], backups: list[Backup], now: dt.datetime, skipped: 
                                        "not on this machine. Docker Desktop keeps volumes in a virtual machine"))
             if item.database and status in ("OK", "MOSTLY", "OLD", "PARTIAL"):
                 out.append(f"      {item.database} files, copied while it was running, may not restore. Back up a dump as well.")
+            if item.sqlite:
+                names = ", ".join(os.path.relpath(p, item.path) if p != item.path else os.path.basename(p) for p in item.sqlite[:3])
+                more = f" and {len(item.sqlite) - 3} more" if len(item.sqlite) > 3 else ""
+                out.append(f"      SQLite was in use when this was copied, so the copy may be damaged: {names}{more}. Back up a dump or stop the app first.")
         out.append("")
     if skipped:
         out += ["Skipped, because they belong to the system: " + ", ".join(sorted(skipped)), ""]
