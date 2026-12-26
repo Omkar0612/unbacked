@@ -1,6 +1,8 @@
 import datetime as dt
+import io
 import json
 import os
+import tarfile
 import time
 
 import pytest
@@ -28,8 +30,8 @@ def machine(tmp_path, monkeypatch):
     return make
 
 
-def container(name, *mounts, labels=None, running=True):
-    return {"Name": "/" + name, "Config": {"Labels": labels}, "State": {"Running": running}, "Mounts": [
+def container(name, *mounts, labels=None, running=True, image="app"):
+    return {"Name": "/" + name, "Config": {"Labels": labels, "Image": image}, "State": {"Running": running}, "Mounts": [
         {"Type": kind, "Source": str(source), "Destination": target, "Name": os.path.basename(str(source))}
         for kind, source, target in mounts]}
 
@@ -37,6 +39,15 @@ def container(name, *mounts, labels=None, running=True):
 def write(path, text="x"):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
+    return str(path)
+
+
+def make_tar(path, names):
+    with tarfile.open(path, "w:gz") as archive:
+        for name in names:
+            info = tarfile.TarInfo(name)
+            info.size = 1
+            archive.addfile(info, io.BytesIO(b"x"))
     return str(path)
 
 
