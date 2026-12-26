@@ -46,7 +46,7 @@ It needs `sudo` because Docker's volumes belong to root. It only reads: it chang
 ```bash
 sudo -E unbacked --restic                      # RESTIC_REPOSITORY and RESTIC_PASSWORD from the environment
 sudo -E unbacked --restic /mnt/backup/restic   # or name the repository
-sudo -E unbacked --borg /mnt/backup/borg       # Borg 1.x
+sudo -E unbacked --borg /mnt/backup/borg       # Borg 1.x or 2.x
 sudo unbacked --files list.txt                 # any other tool: a text file with one path on each line
 tar -tPf backup.tar | sudo unbacked --files -  # or from another command
 ```

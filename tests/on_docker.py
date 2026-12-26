@@ -56,8 +56,16 @@ try:
     saved = [where[volumes[0]], where[volumes[1]], f"{root}/config"]
     sh("restic", "init")
     sh("restic", "backup", *saved, "--exclude", "uploads")
-    sh("borg", "init", "--encryption=none", f"{root}/borg")
-    sh("borg", "create", "--exclude", "*/uploads", f"{root}/borg::docker-2026-12-26", *saved)
+    if sh("borg", "--version").startswith("borg 2."):
+        # Borg 2 has no unencrypted mode, and a series reuses one archive name.
+        os.environ["BORG_PASSPHRASE"] = "test"
+        sh("borg", "-r", f"{root}/borg", "repo-create", "--encryption=authenticated-sha256")
+        sh("borg", "-r", f"{root}/borg", "create", "docker", f"{root}/config")
+        time.sleep(1.1)
+        sh("borg", "-r", f"{root}/borg", "create", "--exclude", "*/uploads", "docker", *saved)
+    else:
+        sh("borg", "init", "--encryption=none", f"{root}/borg")
+        sh("borg", "create", "--exclude", "*/uploads", f"{root}/borg::docker-2026-12-26", *saved)
 
     expected = {volumes[0]: "OK", volumes[1]: "OK", volumes[2]: "MISSING", "ROOT/config": "PARTIAL"}
     assert ask("--restic") == (1, expected)

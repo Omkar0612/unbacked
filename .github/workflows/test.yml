@@ -28,3 +28,17 @@ jobs:
       - uses: actions/checkout@v5
       - run: sudo apt-get update -q && sudo apt-get install -y -q restic borgbackup
       - run: sudo -E python3 tests/on_docker.py
+  borg2:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update -q && sudo apt-get install -y -q restic
+      - name: Install Borg 2.0.0b25
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSLO https://github.com/borgbackup/borg/releases/download/2.0.0b25/borg-linux-glibc239-x86_64-gh
+          gh attestation verify borg-linux-glibc239-x86_64-gh --owner borgbackup
+          sudo install -m 755 borg-linux-glibc239-x86_64-gh /usr/local/bin/borg
+          borg --version
+      - run: sudo -E python3 tests/on_docker.py

@@ -256,20 +256,27 @@ def restic(repository: str, host: str) -> list[Backup]:
 
 
 def borg(repository: str, host: str) -> list[Backup]:
-    found = json.loads(run("borg", "list", "--json", "--format", "{hostname}", repository))["archives"]
+    # Borg 2 takes the repository with -r and lists archives with repo-list.
+    two = bool(re.search(r"^borg 2\.", run("borg", "--version"), re.M))
+    if two:
+        found = json.loads(run("borg", "-r", repository, "repo-list", "--json", "--format", "{hostname}"))["archives"]
+    else:
+        found = json.loads(run("borg", "list", "--json", "--format", "{hostname}", repository))["archives"]
     newest: dict[str, dict] = {}
     for archive in only_this_host(found, host, "borg"):
         job = re.sub(r"[-_.:T\d]+$", "", archive["name"])  # "docker-2026-12-25" and "docker-2026-12-26" are one job
         if job not in newest or parse_time(archive["start"]) > parse_time(newest[job]["start"]):
             newest[job] = archive
 
-    def paths(name: str) -> Iterator[str]:
-        for line in lines("borg", "list", "--json-lines", f"{repository}::{name}"):
+    def paths(archive: dict) -> Iterator[str]:
+        # Borg 2 archives can share a name, so ask for the archive by its id.
+        command = ("borg", "-r", repository, "list", "--json-lines", f"aid:{archive['id']}") if two and archive.get("id") else ("borg", "list", "--json-lines", f"{repository}::{archive['name']}")
+        for line in lines(*command):
             node = json.loads(line)
             if node["type"] != "d":
                 yield "/" + node["path"].lstrip("/")
 
-    return [Backup(f"borg {a['name']}", parse_time(a["start"]), paths(a["name"])) for a in newest.values()]
+    return [Backup(f"borg {a['name']}", parse_time(a["start"]), paths(a)) for a in newest.values()]
 
 
 def file_list(name: str) -> list[Backup]:
@@ -461,7 +468,7 @@ def main(argv: list[str] | None = None) -> int:
     source = parser.add_argument_group("backups to look in (give at least one, each can be repeated)")
     source.add_argument("--restic", action="append", nargs="?", const="", default=[], metavar="REPO",
                         help="a restic repository. Without REPO, the one in RESTIC_REPOSITORY")
-    source.add_argument("--borg", action="append", default=[], metavar="REPO", help="a Borg 1.x repository")
+    source.add_argument("--borg", action="append", default=[], metavar="REPO", help="a Borg 1.x or 2.x repository")
     source.add_argument("--files", action="append", default=[], metavar="LIST",
                         help='a text file with one backed up path on each line, or "-" for standard input')
     parser.add_argument("--host", default=socket.gethostname(), help="the machine name in the backups (default: %(default)s)")
