@@ -280,6 +280,8 @@ def kopia(config: str, host: str) -> list[Backup]:
              for s in json.loads(run(*base, "snapshot", "list", "--all", "--show-identical", "--json")) or []]
     newest: dict[tuple, dict] = {}
     for snapshot in only_this_host(found, host, "kopia"):
+        if snapshot.get("incompleteReason"):
+            continue
         source = snapshot["source"]
         job = (source.get("userName"), source["path"])  # each folder that is saved on its own
         if job not in newest or parse_time(snapshot["startTime"]) > parse_time(newest[job]["startTime"]):
@@ -296,6 +298,8 @@ def kopia(config: str, host: str) -> list[Backup]:
             line = line.rstrip("\n")
             if not line.startswith(root["obj"] + "/"):
                 raise Stop("kopia listed a path that this program cannot read")
+            if line.endswith("/"):
+                continue
             yield folder + "/" + line[len(root["obj"]) + 1:].rstrip("/")
 
     return [Backup(f"kopia {s['id'][:8]}", parse_time(s["startTime"]), paths(s)) for s in newest.values()]
