@@ -421,7 +421,7 @@ def report(items: list[Item], backups: list[Backup], now: dt.datetime, skipped: 
             if item.database and status in ("OK", "MOSTLY", "OLD", "PARTIAL"):
                 out.append(f"      {item.database} files, copied while it was running, may not restore. Back up a dump as well.")
             if item.sqlite:
-                names = ", ".join(os.path.relpath(p, item.path) if p != item.path else os.path.basename(p) for p in item.sqlite[:3])
+                names = ", ".join(os.path.relpath(p, item.path) if p != item.path else os.path.basename(p) for p in sorted(item.sqlite)[:3])
                 more = f" and {len(item.sqlite) - 3} more" if len(item.sqlite) > 3 else ""
                 out.append(f"      SQLite was in use when this was copied, so the copy may be damaged: {names}{more}. Back up a dump or stop the app first.")
         out.append("")
@@ -444,7 +444,7 @@ def as_json(items: list[Item], backups: list[Backup], skipped: Iterable[str] = (
         "skipped": sorted(skipped),
         "items": [{
             "status": i.status, "name": i.name, "kind": i.kind, "path": i.path, "containers": i.containers,
-            "database": i.database or None, "sqlite_in_use": i.sqlite, "files": i.files, "bytes": i.size, "missing": len(i.missing),
+            "database": i.database or None, "sqlite_in_use": sorted(i.sqlite), "files": i.files, "bytes": i.size, "missing": len(i.missing),
             "missing_examples": i.missing[:10], "made_after_backup": len(i.recent), "last_backup": i.oldest.isoformat() if i.oldest else None,
         } for i in items],
     }, indent=2)
