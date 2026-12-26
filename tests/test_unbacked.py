@@ -290,6 +290,43 @@ def test_missing_program():
         u.run("no-such-program-here")
 
 
+def test_tar(machine, tmp_path, capsys):
+    # Like offen/docker-volume-backup: volumes mounted under /backup in the backup container,
+    # and the archive names them by that path. The archive folder and socket are not data.
+    write(tmp_path / "good/a.txt")
+    write(tmp_path / "config/settings")
+    write(tmp_path / "lost/a.txt")
+    machine([
+        container("app", ("volume", tmp_path / "good", "/data"), ("volume", tmp_path / "lost", "/lost")),
+        container("backup", ("volume", tmp_path / "good", "/backup/app"), ("bind", tmp_path / "config", "/backup/config"), ("bind", tmp_path / "archives", "/archive"), ("bind", "/var/run/docker.sock", "/var/run/docker.sock"), image="offen/docker-volume-backup"),
+    ], ["good", "lost"])
+    archive = make_tar(tmp_path / "backup.tar.gz", ["/backup/app/a.txt", "backup/config/settings", "/backup/app/../lost/a.txt"])
+    assert u.main(["--tar", archive]) == 1
+    out = capsys.readouterr().out
+    assert "tar backup.tar.gz" in out and "lost" in out and "1 of 3 need attention" in out
+
+
+def test_tar_without_a_backup_container(machine, tmp_path, capsys):
+    write(tmp_path / "good/a.txt")
+    machine([container("app", ("volume", tmp_path / "good", "/backup/app"))], ["good"])
+    archive = make_tar(tmp_path / "backup.tar.gz", ["./backup/app/a.txt"])
+    assert u.main(["--tar", archive]) == 0
+    assert "1 of 1 OK" in capsys.readouterr().out
+
+
+def test_tar_paths(tmp_path):
+    archive = make_tar(tmp_path / "backup.tar.gz", ["/backup/app/uploads/b.txt", "/srv/data/c.txt"])
+    mounts = [("/backup/app", "/host/app"), ("/backup/app/uploads", "/host/uploads")]
+    assert list(u.tar(archive, mounts)[0].paths) == ["/host/uploads/b.txt", "/srv/data/c.txt"]
+    with pytest.raises(u.Stop, match="could not tell"):
+        list(u.tar(archive, [("/backup/app", "/one"), ("/backup/app", "/two")])[0].paths)
+    encrypted = write(tmp_path / "backup.tar.gz.gpg", "not a tar")
+    with pytest.raises(u.Stop, match="decrypt it first"):
+        list(u.tar(encrypted, [])[0].paths)
+    with pytest.raises(u.Stop, match="cannot read"):
+        u.tar(str(tmp_path / "nope.tar.gz"), [])
+
+
 def test_sizes_and_ages():
     assert [u.readable_size(n) for n in (0, 999, 1500, 25_000_000, 3.2e12)] == ["0 B", "999 B", "1.5 KB", "25 MB", "3.2 TB"]
     assert u.parse_age("36h") == dt.timedelta(hours=36) and u.parse_age("7d") == dt.timedelta(days=7)
