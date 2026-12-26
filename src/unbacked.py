@@ -8,12 +8,14 @@ import fnmatch
 import functools
 import json
 import os
+import posixpath
 import re
 import socket
 import stat
 import struct
 import subprocess
 import sys
+import tarfile
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
@@ -93,6 +95,8 @@ def is_under(path: str, folder: str) -> bool:
 def docker_items(docker: str = "docker", skipped: set[str] | None = None) -> list[Item]:
     """Lists what Docker uses. Folders of the system itself go into `skipped`."""
     items: dict[str, Item] = {}
+    found_mounts: list[tuple[bool, str, str]] = []  # from a backup container, where it was mounted, and the host path
+    backup_container = False
 
     def add(path: str, kind: str, name: str, container: str = "") -> Item:
         # Backup tools save a link as a link, so what counts is the place it points to.
@@ -473,7 +477,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="output for another program")
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args(argv)
-    if not (args.restic or args.borg or args.files):
+    if not (args.restic or args.borg or args.tar or args.files):
         parser.error("say where your backups are, with --restic, --borg or --files")
     now = dt.datetime.now().astimezone()
     try:
