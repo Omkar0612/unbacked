@@ -97,6 +97,7 @@ def docker_items(docker: str = "docker", skipped: set[str] | None = None, mounts
     items: dict[str, Item] = {}
     found_mounts: list[tuple[bool, str, str]] = []  # from a backup container, where it was mounted, and the host path
     backup_container = False
+    archive_sources: set[str] = set()  # where a backup container writes its archives
 
     def add(path: str, kind: str, name: str, container: str = "") -> Item:
         # Backup tools save a link as a link, so what counts is the place it points to.
@@ -111,6 +112,7 @@ def docker_items(docker: str = "docker", skipped: set[str] | None = None, mounts
         name = container["Name"].lstrip("/")
         is_backup = "docker-volume-backup" in (container["Config"].get("Image") or "")
         backup_container = backup_container or is_backup
+        looks_backup = is_backup or any(is_under(posixpath.normpath(m.get("Destination") or ""), "/backup") for m in container.get("Mounts") or [])
         for mount in container.get("Mounts") or []:
             source, target = mount.get("Source") or "", mount.get("Destination") or ""
             target = posixpath.normpath(target) if target else ""
@@ -118,6 +120,9 @@ def docker_items(docker: str = "docker", skipped: set[str] | None = None, mounts
             # itself and system mounts such as the Docker socket are not data being backed up.
             if mounts is not None and source and target not in ("", "/") and not is_under(target, "/archive") and (mount["Type"] == "volume" or is_under(target, "/backup") or not any(is_under(source, s) for s in SYSTEM)):
                 found_mounts.append((is_backup, target, os.path.realpath(source)))
+            if looks_backup and source and is_under(target, "/archive"):
+                archive_sources.add(os.path.realpath(source))
+                continue  # the folder the backups are written to is not data needing a backup
             if mount["Type"] == "volume":
                 item = add(source, "volume", mount.get("Name") or source, name)
             elif mount["Type"] != "bind":
@@ -143,6 +148,8 @@ def docker_items(docker: str = "docker", skipped: set[str] | None = None, mounts
     volumes = run(docker, "volume", "ls", "--quiet").split()
     for volume in json.loads(run(docker, "volume", "inspect", *volumes)) if volumes else []:
         path = os.path.realpath(volume["Mountpoint"]) if volume.get("Mountpoint") else ""
+        if path in archive_sources:
+            continue
         # A volume with a random name that no container uses is a leftover, not data someone chose to keep.
         if (path or volume["Name"]) not in items and re.fullmatch(r"[0-9a-f]{64}", volume["Name"]):
             continue
