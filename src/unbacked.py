@@ -444,7 +444,7 @@ def as_json(items: list[Item], backups: list[Backup], skipped: Iterable[str] = (
         "skipped": sorted(skipped),
         "items": [{
             "status": i.status, "name": i.name, "kind": i.kind, "path": i.path, "containers": i.containers,
-            "database": i.database or None, "files": i.files, "bytes": i.size, "missing": len(i.missing),
+            "database": i.database or None, "sqlite_in_use": i.sqlite, "files": i.files, "bytes": i.size, "missing": len(i.missing),
             "missing_examples": i.missing[:10], "made_after_backup": len(i.recent), "last_backup": i.oldest.isoformat() if i.oldest else None,
         } for i in items],
     }, indent=2)
