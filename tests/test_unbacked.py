@@ -267,18 +267,20 @@ def test_kopia(monkeypatch):
                  snapshot("bbbbbbbb1", "2026-12-02T10:00:00Z", "box", "/srv", "knew"),
                  snapshot("cccccccc1", "2026-12-01T10:00:00Z", "box", "/etc", "ketc"),
                  snapshot("dddddddd1", "2026-12-09T10:00:00Z", "laptop", "/srv", "klaptop"),
-                 snapshot("eeeeeeee1", "2026-12-03T10:00:00Z", "box", "/srv/compose.yml", "kfile", "f")]
+                 snapshot("eeeeeeee1", "2026-12-03T10:00:00Z", "box", "/srv/compose.yml", "kfile", "f"),
+                 {**snapshot("ffffffff1", "2026-12-05T10:00:00Z", "box", "/srv", "khalf"), "incomplete": "checkpoint"},
+                 {**snapshot("gggggggg1", "2026-12-05T10:00:00Z", "new", "/srv", "khalf"), "incomplete": "canceled"}]
     commands = []
     monkeypatch.setattr(u, "run", lambda *c: commands.append(c) or json.dumps(snapshots))
     listed = {"knew": ["knew/a.txt\n", "knew/sub/\n", "knew/sub/b.txt\n"], "ketc": ["ketc/hosts\n"]}
     monkeypatch.setattr(u, "lines", lambda *c: iter(listed[c[-1]]))
     found = u.kopia("/config", "box")
     assert [b.label for b in found] == ["kopia bbbbbbbb", "kopia cccccccc", "kopia eeeeeeee"]
-    assert list(found[0].paths) == ["/srv/a.txt", "/srv/sub", "/srv/sub/b.txt"]
+    assert list(found[0].paths) == ["/srv/a.txt", "/srv/sub/b.txt"]
     assert list(found[2].paths) == ["/srv/compose.yml"]
     assert "--no-auto-maintenance" in commands[0] and "--all" in commands[0]
     with pytest.raises(u.Stop, match="box, laptop.*--host"):
-        u.kopia("", "other")
+        u.kopia("", "new")  # its only snapshot was interrupted
 
 
 def test_main(machine, tmp_path, capsys):
