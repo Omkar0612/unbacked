@@ -276,12 +276,12 @@ def kopia(config: str, host: str) -> list[Backup]:
     # Only listing commands, and no maintenance: looking must not change the repository.
     base = ["kopia", "--no-auto-maintenance", "--no-persist-credentials",
             *(["--config-file", config] if config else [])]
+    # An interrupted snapshot is not a backup. As the newest one, it would hide the last complete one.
     found = [{**s, "hostname": (s.get("source") or {}).get("host")}
-             for s in json.loads(run(*base, "snapshot", "list", "--all", "--show-identical", "--json")) or []]
+             for s in json.loads(run(*base, "snapshot", "list", "--all", "--show-identical", "--json")) or []
+             if not s.get("incomplete")]
     newest: dict[tuple, dict] = {}
     for snapshot in only_this_host(found, host, "kopia"):
-        if snapshot.get("incompleteReason"):
-            continue
         source = snapshot["source"]
         job = (source.get("userName"), source["path"])  # each folder that is saved on its own
         if job not in newest or parse_time(snapshot["startTime"]) > parse_time(newest[job]["startTime"]):
