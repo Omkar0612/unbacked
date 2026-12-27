@@ -1,4 +1,4 @@
-"""Runs against real Docker, restic and Borg. Needs root, because Docker's volumes belong to root.
+"""Runs against real Docker, restic, Borg and Kopia. Needs root, because Docker's volumes belong to root.
 
     sudo -E python tests/on_docker.py [image]
 
@@ -14,7 +14,7 @@ import time
 
 image = sys.argv[1] if len(sys.argv) > 1 else "postgres:17-alpine"
 root = tempfile.mkdtemp(prefix="unbacked-", dir="/srv")
-os.environ.update(RESTIC_REPOSITORY=f"{root}/restic", RESTIC_PASSWORD="test", BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK="yes",
+os.environ.update(RESTIC_REPOSITORY=f"{root}/restic", RESTIC_PASSWORD="test", KOPIA_PASSWORD="test", BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK="yes",
                   BORG_REPO="", XDG_CACHE_HOME=f"{root}/cache")
 del os.environ["BORG_REPO"]
 tool = [sys.executable, os.path.join(os.path.dirname(__file__), "..", "src", "unbacked.py"), "--json"]
@@ -58,10 +58,16 @@ try:
     sh("restic", "backup", *saved, "--exclude", "uploads")
     sh("borg", "init", "--encryption=none", f"{root}/borg")
     sh("borg", "create", "--exclude", "*/uploads", f"{root}/borg::docker-2026-12-26", *saved)
+    kopia = ["kopia", "--config-file", f"{root}/kopia.config"]
+    sh(*kopia, "repository", "create", "filesystem", "--path", f"{root}/kopia")
+    sh(*kopia, "policy", "set", f"{root}/config", "--add-ignore", "uploads")
+    for path in saved:
+        sh(*kopia, "snapshot", "create", path)
 
     expected = {volumes[0]: "OK", volumes[1]: "OK", volumes[2]: "MISSING", "ROOT/config": "PARTIAL"}
     assert ask("--restic") == (1, expected)
     assert ask("--borg", f"{root}/borg") == (1, expected)
+    assert ask("--kopia", f"{root}/kopia.config") == (1, expected)
     listing = f"{root}/list.txt"
     with open(listing, "w") as f:
         f.write(sh("find", *saved, "-type", "f", "-not", "-path", "*/uploads/*"))

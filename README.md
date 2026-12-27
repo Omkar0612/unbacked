@@ -47,6 +47,8 @@ It needs `sudo` because Docker's volumes belong to root. It only reads: it chang
 sudo -E unbacked --restic                      # RESTIC_REPOSITORY and RESTIC_PASSWORD from the environment
 sudo -E unbacked --restic /mnt/backup/restic   # or name the repository
 sudo -E unbacked --borg /mnt/backup/borg       # Borg 1.x
+sudo -E unbacked --kopia                       # the connected Kopia repository, KOPIA_PASSWORD from the environment
+sudo -E unbacked --kopia ~/.config/kopia/repository.config  # or name its config file
 sudo unbacked --files list.txt                 # any other tool: a text file with one path on each line
 tar -tPf backup.tar | sudo unbacked --files -  # or from another command
 ```
@@ -66,16 +68,16 @@ Exit code: `0` nothing is missing, `1` something is missing, partial or old, `2`
 
 ## What it does not tell you
 
-- **Whether the backup restores.** It checks that the files are there, not that they are intact. Use `restic check` or `borg check`, and try a restore now and then.
+- **Whether the backup restores.** It checks that the files are there, not that they are intact. Use `restic check` or `borg check` or `kopia snapshot verify`, and try a restore now and then.
 - **Whether the files are current.** It goes by names and by the time of the backup, not by content.
 - **How old a list from a pipe is.** With `--files -` it cannot call a backup old. With a list in a file, it uses the time of that file.
 - **Data outside Docker.** It looks at volumes, mounted folders, and compose files with their `.env`. Folders from the system itself, such as `/etc/localtime`, are skipped, and the report names them.
 - **Docker Desktop on Mac and Windows.** Volumes live in a virtual machine there, so they show as `UNKNOWN`.
 
-**Status:** every change is tested with real Docker, PostgreSQL, restic and Borg. It is new, so reports from real servers are very welcome.
+**Status:** every change is tested with real Docker, PostgreSQL, restic, Borg and Kopia. It is new, so reports from real servers are very welcome.
 
 ## Contributing
 
 People and AI agents are both welcome. Support for another backup tool is one small function: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-MIT licensed. Not affiliated with Docker, restic or Borg.
+MIT licensed. Not affiliated with Docker, restic, Borg or Kopia.
