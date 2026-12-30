@@ -268,7 +268,9 @@ def test_borg2(monkeypatch):
         commands.append(command)
         return "borg 2.0.0b25\n" if "--version" in command else json.dumps({"archives": archives})
     monkeypatch.setattr(u, "run", run)
-    monkeypatch.setattr(u, "lines", lambda *c: commands.append(c) or iter(['{"type":"d","path":"srv"}', '{"type":"-","path":"srv/a"}']))
+    monkeypatch.setattr(u, "lines", lambda *c: commands.append(c) or iter([
+        '{"type":"d","path":"srv"}',
+        '{"type":"-","path":"srv/a"}']))
     found = u.borg("/repo", "box")
     assert [b.label for b in found] == ["borg docker"]
     assert list(found[0].paths) == ["/srv/a"]
