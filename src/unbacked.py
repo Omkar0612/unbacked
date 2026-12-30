@@ -262,7 +262,8 @@ def borg(repository: str, host: str) -> list[Backup]:
         found = json.loads(run("borg", "-r", repository, "repo-list", "--json", "--format", "{hostname}"))["archives"]
     else:
         found = json.loads(run("borg", "list", "--json", "--format", "{hostname}", repository))["archives"]
-    found = [{**a, "start": a.get("start") or a.get("time", "")} for a in found]; newest: dict[str, dict] = {}
+    found = [{**a, "start": a.get("start") or a.get("time", "")} for a in found]
+    newest: dict[str, dict] = {}
     for archive in only_this_host(found, host, "borg"):
         job = re.sub(r"[-_.:T\d]+$", "", archive["name"])  # "docker-2026-12-25" and "docker-2026-12-26" are one job
         if job not in newest or parse_time(archive["start"]) > parse_time(newest[job]["start"]):
@@ -270,7 +271,16 @@ def borg(repository: str, host: str) -> list[Backup]:
 
     def paths(archive: dict) -> Iterator[str]:
         # Borg 2 archives can share a name, so ask for the archive by its id.
-        command = ("borg", "-r", repository, "list", "--json-lines", f"aid:{archive['id']}") if two and archive.get("id") else ("borg", "list", "--json-lines", f"{repository}::{archive['name']}")
+        if two and archive.get("id"):
+            command = (
+                "borg", "-r", repository, "list", "--json-lines",
+                f"aid:{archive['id']}",
+            )
+        else:
+            command = (
+                "borg", "list", "--json-lines",
+                f"{repository}::{archive['name']}",
+            )
         for line in lines(*command):
             node = json.loads(line)
             if node["type"] != "d":
