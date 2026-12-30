@@ -278,8 +278,8 @@ def test_borg2(monkeypatch):
                         ("borg", "-r", "/repo", "repo-list", "--json", "--format", "{hostname}"),
                         ("borg", "-r", "/repo", "list", "--json-lines", "aid:bbbb")]
 
-    
-    def test_kopia(monkeypatch):
+
+def test_kopia(monkeypatch):
     def snapshot(id, when, host, path, root, kind="d"):
         return {"id": id, "startTime": when, "source": {"host": host, "userName": "root", "path": path},
                 "rootEntry": {"obj": root, "type": kind}}
