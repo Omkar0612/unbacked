@@ -279,6 +279,39 @@ def borg(repository: str, host: str) -> list[Backup]:
     return [Backup(f"borg {a['name']}", parse_time(a["start"]), paths(a)) for a in newest.values()]
 
 
+def kopia(config: str, host: str) -> list[Backup]:
+    # Only listing commands, and no maintenance: looking must not change the repository.
+    base = ["kopia", "--no-auto-maintenance", "--no-persist-credentials",
+            *(["--config-file", config] if config else [])]
+    # An interrupted snapshot is not a backup. As the newest one, it would hide the last complete one.
+    found = [{**s, "hostname": (s.get("source") or {}).get("host")}
+             for s in json.loads(run(*base, "snapshot", "list", "--all", "--show-identical", "--json")) or []
+             if not s.get("incomplete")]
+    newest: dict[tuple, dict] = {}
+    for snapshot in only_this_host(found, host, "kopia"):
+        source = snapshot["source"]
+        job = (source.get("userName"), source["path"])  # each folder that is saved on its own
+        if job not in newest or parse_time(snapshot["startTime"]) > parse_time(newest[job]["startTime"]):
+            newest[job] = snapshot
+
+    def paths(snapshot: dict) -> Iterator[str]:
+        root, folder = snapshot["rootEntry"], snapshot["source"]["path"].rstrip("/")
+        if root.get("type") != "d":  # a snapshot of one file or link, which the manifest itself names
+            yield folder or "/"
+            return
+        # kopia ls prints each path under the root object, folders with a trailing slash.
+        # A folder line never matches a file on this machine, so only real files can count.
+        for line in lines(*base, "ls", "--recursive", root["obj"]):
+            line = line.rstrip("\n")
+            if not line.startswith(root["obj"] + "/"):
+                raise Stop("kopia listed a path that this program cannot read")
+            if line.endswith("/"):
+                continue
+            yield folder + "/" + line[len(root["obj"]) + 1:].rstrip("/")
+
+    return [Backup(f"kopia {s['id'][:8]}", parse_time(s["startTime"]), paths(s)) for s in newest.values()]
+
+
 def file_list(name: str) -> list[Backup]:
     """A text file with one path on each line, for every other backup tool."""
     if name == "-":
@@ -469,6 +502,8 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument("--restic", action="append", nargs="?", const="", default=[], metavar="REPO",
                         help="a restic repository. Without REPO, the one in RESTIC_REPOSITORY")
     source.add_argument("--borg", action="append", default=[], metavar="REPO", help="a Borg 1.x or 2.x repository")
+    source.add_argument("--kopia", action="append", nargs="?", const="", default=[], metavar="CONFIG",
+                        help="a Kopia config file. Without CONFIG, the connected repository")
     source.add_argument("--files", action="append", default=[], metavar="LIST",
                         help='a text file with one backed up path on each line, or "-" for standard input')
     parser.add_argument("--host", default=socket.gethostname(), help="the machine name in the backups (default: %(default)s)")
@@ -480,12 +515,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="output for another program")
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args(argv)
-    if not (args.restic or args.borg or args.files):
-        parser.error("say where your backups are, with --restic, --borg or --files")
+    if not (args.restic or args.borg or args.kopia or args.files):
+        parser.error("say where your backups are, with --restic, --borg, --kopia or --files")
     now = dt.datetime.now().astimezone()
     try:
         backups = [b for r in args.restic for b in restic(r, args.host)]
         backups += [b for r in args.borg for b in borg(r, args.host)]
+        backups += [b for c in args.kopia for b in kopia(c, args.host)]
         backups += [b for f in args.files for b in file_list(f)]
         skipped: set[str] = set()
         items = docker_items(args.docker, skipped)
