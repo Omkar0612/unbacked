@@ -1,4 +1,4 @@
-"""Runs against real Docker, restic, Borg and Kopia. Needs root, because Docker's volumes belong to root.
+"""Runs against real Docker, restic, Borg, tar and Kopia. Needs root, because Docker's volumes belong to root.
 
     sudo -E python tests/on_docker.py [image]
 
@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 
@@ -34,7 +35,7 @@ def ask(*args):
 
 
 os.makedirs(f"{root}/cache")
-names = ["unbacked-db", "unbacked-app"]
+names = ["unbacked-db", "unbacked-app", "unbacked-backup"]
 volumes = ["unbacked_pg", "unbacked_files", "unbacked_forgotten"]
 try:
     os.makedirs(f"{root}/config/uploads")
@@ -46,6 +47,11 @@ try:
     sh("docker", "run", "-d", "--name", names[1], "-v", f"{volumes[1]}:/files", "-v", f"{volumes[2]}:/more", "-v", f"{root}/config:/config",
        "-v", "/var/run/docker.sock:/var/run/docker.sock", "--entrypoint", "sh", image, "-c",
        "echo a > /files/a; echo b > /more/b; sleep 600")
+    # A stopped backup container, as offen/docker-volume-backup would be: the saved volumes
+    # mounted under /backup, and the archives folder at /archive. The image name is what marks it.
+    sh("docker", "tag", image, "offen/docker-volume-backup")
+    sh("docker", "create", "--name", names[2], "-v", f"{volumes[0]}:/backup/pg", "-v", f"{volumes[1]}:/backup/files", "-v", f"{root}/config:/backup/config",
+        "-v", f"{root}:/archive", "--entrypoint", "sh", "offen/docker-volume-backup", "-c", "sleep 600")
     time.sleep(8)  # lets the database write its first files
     sh("docker", "exec", names[0], "sh", "-c", "echo x > /var/lib/postgresql/data/extra")
     where = {v: json.loads(sh("docker", "volume", "inspect", v))[0]["Mountpoint"] for v in volumes}
@@ -56,6 +62,9 @@ try:
     saved = [where[volumes[0]], where[volumes[1]], f"{root}/config"]
     sh("restic", "init")
     sh("restic", "backup", *saved, "--exclude", "uploads")
+    with tarfile.open(f"{root}/backup.tar.gz", "w:gz") as archive:
+        for arcname, path in [("backup/pg", saved[0]), ("backup/files", saved[1]), ("backup/config", saved[2])]:
+            archive.add(path, arcname=arcname, filter=lambda info: None if "uploads" in info.name.split("/") else info)
     if sh("borg", "--version").startswith("borg 2."):
         # Borg 2 has no unencrypted mode, and a series reuses one archive name.
         os.environ["BORG_PASSPHRASE"] = "test"
@@ -75,6 +84,7 @@ try:
     expected = {volumes[0]: "OK", volumes[1]: "OK", volumes[2]: "MISSING", "ROOT/config": "PARTIAL"}
     assert ask("--restic") == (1, expected)
     assert ask("--borg", f"{root}/borg") == (1, expected)
+    assert ask("--tar", f"{root}/backup.tar.gz") == (1, expected)
     assert ask("--kopia", f"{root}/kopia.config") == (1, expected)
     listing = f"{root}/list.txt"
     with open(listing, "w") as f:

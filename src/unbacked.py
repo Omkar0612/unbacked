@@ -8,12 +8,14 @@ import fnmatch
 import functools
 import json
 import os
+import posixpath
 import re
 import socket
 import stat
 import struct
 import subprocess
 import sys
+import tarfile
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
@@ -90,9 +92,12 @@ def is_under(path: str, folder: str) -> bool:
     return path == folder or path.startswith(folder.rstrip("/") + "/")
 
 
-def docker_items(docker: str = "docker", skipped: set[str] | None = None) -> list[Item]:
+def docker_items(docker: str = "docker", skipped: set[str] | None = None, mounts: list[tuple[str, str]] | None = None, archives: set[str] | None = None) -> list[Item]:
     """Lists what Docker uses. Folders of the system itself go into `skipped`."""
     items: dict[str, Item] = {}
+    found_mounts: list[tuple[bool, str, str]] = []  # from a backup container, where it was mounted, and the host path
+    backup_container = False
+    archive_sources: set[str] = set()  # where a backup container writes its archives
 
     def add(path: str, kind: str, name: str, container: str = "") -> Item:
         # Backup tools save a link as a link, so what counts is the place it points to.
@@ -105,8 +110,19 @@ def docker_items(docker: str = "docker", skipped: set[str] | None = None) -> lis
     ids = run(docker, "ps", "--all", "--quiet", "--no-trunc").split()
     for container in json.loads(run(docker, "inspect", "--type", "container", *ids)) if ids else []:
         name = container["Name"].lstrip("/")
+        is_backup = "docker-volume-backup" in (container["Config"].get("Image") or "")
+        backup_container = backup_container or is_backup
         for mount in container.get("Mounts") or []:
             source, target = mount.get("Source") or "", mount.get("Destination") or ""
+            target = posixpath.normpath(target) if target else ""
+            # Where a backup container saw each volume is how a tar archive names it. The archive folder
+            # itself and system mounts such as the Docker socket are not data being backed up.
+            if (mounts is not None and source and target not in ("", "/") and not (is_backup and is_under(target, "/archive"))
+                    and (mount["Type"] == "volume" or is_under(target, "/backup") or not any(is_under(source, s) for s in SYSTEM))):
+                found_mounts.append((is_backup, target, os.path.realpath(source)))
+            if is_backup and source and is_under(target, "/archive"):
+                archive_sources.add(os.path.realpath(source))
+                continue  # the folder the backups are written to is not data needing a backup
             if mount["Type"] == "volume":
                 item = add(source, "volume", mount.get("Name") or source, name)
             elif mount["Type"] != "bind":
@@ -132,6 +148,8 @@ def docker_items(docker: str = "docker", skipped: set[str] | None = None) -> lis
     volumes = run(docker, "volume", "ls", "--quiet").split()
     for volume in json.loads(run(docker, "volume", "inspect", *volumes)) if volumes else []:
         path = os.path.realpath(volume["Mountpoint"]) if volume.get("Mountpoint") else ""
+        if path in archive_sources:
+            continue
         # A volume with a random name that no container uses is a leftover, not data someone chose to keep.
         if (path or volume["Name"]) not in items and re.fullmatch(r"[0-9a-f]{64}", volume["Name"]):
             continue
@@ -141,7 +159,12 @@ def docker_items(docker: str = "docker", skipped: set[str] | None = None) -> lis
     if not items:
         raise Stop(f"{docker} has no containers with data and no volumes. If you run it without root, run unbacked without sudo. "
                    "For Podman, add --docker podman")
+    if mounts is not None:
+        # With no backup container to go by, a mount under /backup is the best sign of one.
+        mounts.extend(dict.fromkeys((target, source) for is_backup, target, source in found_mounts if is_backup or not backup_container and is_under(target, "/backup")))
     # A folder inside another one that is also listed would be counted twice.
+    if archives is not None:
+        archives.update(s for s in archive_sources if not any(is_under(p, s) for p in items))
     return [i for i in items.values() if not any(i is not o and o.path and is_under(i.path, o.path) for o in items.values())]
 
 
@@ -289,6 +312,49 @@ def borg(repository: str, host: str) -> list[Backup]:
     return [Backup(f"borg {a['name']}", parse_time(a["start"]), paths(a)) for a in newest.values()]
 
 
+def tar(name: str, mounts: list[tuple[str, str]]) -> list[Backup]:
+    """A tar archive, such as offen/docker-volume-backup makes. It is only listed, never extracted.
+
+    Inside the archive a volume is named by where the backup container mounted it, such as
+    /backup/app, so mounts say which folder on this machine each of those paths was.
+    """
+    try:
+        when = dt.datetime.fromtimestamp(os.path.getmtime(name)).astimezone()
+    except OSError as e:
+        raise Stop(f"cannot read {name}: {e.strerror}") from None
+    def paths() -> Iterator[str]:
+        # Read mounts here, not above: main asks Docker where things were mounted after this returns.
+        by_target: dict[str, set[str]] = {}
+        for target, source in mounts:
+            by_target.setdefault(target, set()).add(source)
+        targets = sorted(by_target, key=len, reverse=True)  # a mount inside another mount wins
+        try:
+            with tarfile.open(name, "r|*") as archive:
+                for member in archive:
+                    if not (member.isfile() or member.issym() or member.islnk()):
+                        continue
+                    path = member.name
+                    while path.startswith("./"):
+                        path = path[2:]
+                    if ".." in path.split("/"):
+                        continue  # never let an archive name a path outside where it claims to be
+                    path = posixpath.normpath("/" + path.lstrip("/"))
+                    for target in targets:
+                        if is_under(path, target):
+                            sources = by_target[target]
+                            if len(sources) > 1:
+                                raise Stop(f"could not tell which folder {target} in {name} came from: it is mounted from {', '.join(sorted(sources))}. "
+                               f"Give the mounts different names in the backup container.")
+                            yield next(iter(sources)).rstrip("/") + path[len(target):] or "/"
+                            break
+                    else:
+                        yield path
+        except Stop:
+            raise
+        except (OSError, EOFError, tarfile.TarError) as e:
+            raise Stop(f"could not read {name} as a tar archive. Gzip, bzip2 and xz archives can be read; if this one is encrypted, decrypt it first. ({e})") from e
+
+    return [Backup(f"tar {os.path.basename(name.rstrip('/'))}", when, paths())]
 def kopia(config: str, host: str) -> list[Backup]:
     # Only listing commands, and no maintenance: looking must not change the repository.
     base = ["kopia", "--no-auto-maintenance", "--no-persist-credentials",
@@ -438,7 +504,7 @@ def printable(text: str) -> str:
     return "".join(c if c.isprintable() else "?" for c in text)
 
 
-def report(items: list[Item], backups: list[Backup], now: dt.datetime, skipped: Iterable[str] = ()) -> str:
+def report(items: list[Item], backups: list[Backup], now: dt.datetime, skipped: Iterable[str] = (), archives: Iterable[str] = ()) -> str:
     out = [f"Checked against {len(backups)} backup{'' if len(backups) == 1 else 's'}: " + ", ".join(
         f"{b.label} from {b.time:%Y-%m-%d %H:%M}" for b in sorted(backups, key=lambda b: b.time, reverse=True)), ""]
     for status, meaning in MEANING.items():
@@ -468,6 +534,8 @@ def report(items: list[Item], backups: list[Backup], now: dt.datetime, skipped: 
         out.append("")
     if skipped:
         out += ["Skipped, because they belong to the system: " + ", ".join(sorted(skipped)), ""]
+    if archives:
+        out += ["Left out, because the backup container writes its archives there: " + ", ".join(sorted(archives)), ""]
     bad = sum(i.status in BAD for i in items)
     unknown = sum(i.status == "UNKNOWN" for i in items)
     summary = [f"{bad} of {len(items)} need attention."] if bad else [] if unknown else ["Nothing is missing."]
@@ -479,10 +547,10 @@ def printable_lines(text: list[str]) -> str:
     return "\n".join(printable(line) for line in text)
 
 
-def as_json(items: list[Item], backups: list[Backup], skipped: Iterable[str] = ()) -> str:
+def as_json(items: list[Item], backups: list[Backup], skipped: Iterable[str] = (), archives: Iterable[str] = ()) -> str:
     return json.dumps({
         "backups": [{"name": b.label, "time": b.time.isoformat()} for b in backups],
-        "skipped": sorted(skipped),
+        "skipped": sorted(skipped), "archives": sorted(archives),
         "items": [{
             "status": i.status, "name": i.name, "kind": i.kind, "path": i.path, "containers": i.containers,
             "database": i.database or None, "files": i.files, "bytes": i.size, "missing": len(i.missing),
@@ -511,6 +579,7 @@ def main(argv: list[str] | None = None) -> int:
     source = parser.add_argument_group("backups to look in (give at least one, each can be repeated)")
     source.add_argument("--restic", action="append", nargs="?", const="", default=[], metavar="REPO",
                         help="a restic repository. Without REPO, the one in RESTIC_REPOSITORY")
+    source.add_argument("--tar", action="append", default=[], metavar="FILE", help="a tar archive, such as one made by offen/docker-volume-backup; can be given more than once")
     source.add_argument("--borg", action="append", default=[], metavar="REPO", help="a Borg 1.x or 2.x repository")
     source.add_argument("--kopia", action="append", nargs="?", const="", default=[], metavar="CONFIG",
                         help="a Kopia config file. Without CONFIG, the connected repository")
@@ -525,21 +594,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="output for another program")
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args(argv)
-    if not (args.restic or args.borg or args.kopia or args.files):
-        parser.error("say where your backups are, with --restic, --borg, --kopia or --files")
+    if not (args.restic or args.borg or args.tar or args.kopia or args.files):
+        parser.error("say where your backups are, with --restic, --borg, --tar, --kopia or --files")
     now = dt.datetime.now().astimezone()
     try:
+        mounts: list[tuple[str, str]] = []  # filled in by docker_items below, before any archive is listed
+        skipped: set[str] = set()
+        archives: set[str] = set()
+        items = docker_items(args.docker, skipped, mounts, archives)
         backups = [b for r in args.restic for b in restic(r, args.host)]
         backups += [b for r in args.borg for b in borg(r, args.host)]
+        backups += [b for f in args.tar for b in tar(f, mounts)]
         backups += [b for c in args.kopia for b in kopia(c, args.host)]
         backups += [b for f in args.files for b in file_list(f)]
-        skipped: set[str] = set()
-        items = docker_items(args.docker, skipped)
         compare(items, scan(items, args.ignore), backups, args.map, args.max_age, now)
     except Stop as e:
         print(f"unbacked: {printable(str(e))}", file=sys.stderr)
         return 2
-    print(as_json(items, backups, skipped) if args.json else report(items, backups, now, skipped))
+    print(as_json(items, backups, skipped, archives) if args.json else report(items, backups, now, skipped, archives))
     statuses = {i.status for i in items}
     return 1 if statuses & set(BAD) else 2 if "UNKNOWN" in statuses else 0
 

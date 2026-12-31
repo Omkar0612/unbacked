@@ -46,12 +46,15 @@ It needs `sudo` because Docker's volumes belong to root. It only reads: it chang
 ```bash
 sudo -E unbacked --restic                      # RESTIC_REPOSITORY and RESTIC_PASSWORD from the environment
 sudo -E unbacked --restic /mnt/backup/restic   # or name the repository
+sudo unbacked --tar /mnt/backup/backup.tar.gz  # a tar archive, such as offen/docker-volume-backup makes
 sudo -E unbacked --borg /mnt/backup/borg       # Borg 1.x or 2.x
 sudo -E unbacked --kopia                       # the connected Kopia repository, KOPIA_PASSWORD from the environment
 sudo -E unbacked --kopia ~/.config/kopia/repository.config  # or name its config file
 sudo unbacked --files list.txt                 # any other tool: a text file with one path on each line
 tar -tPf backup.tar | sudo unbacked --files -  # or from another command
 ```
+
+With `--tar`, the archive is only listed, never extracted. A volume inside it is named by where the backup container mounted it, such as `/backup/app`, and unbacked works out which volume that was from the backup container's mounts. Encrypted archives cannot be read; decrypt one first. The backup time is the archive file's own date, so a copied archive can look new even when the backup inside it is old. Once the backup container is gone, give `--map` for each volume, because there are no mounts left to learn the mapping from.
 
 You can give several at once. A file counts as backed up if any of them has it.
 

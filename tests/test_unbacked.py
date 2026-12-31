@@ -1,6 +1,8 @@
 import datetime as dt
+import io
 import json
 import os
+import tarfile
 import time
 
 import pytest
@@ -28,8 +30,8 @@ def machine(tmp_path, monkeypatch):
     return make
 
 
-def container(name, *mounts, labels=None, running=True):
-    return {"Name": "/" + name, "Config": {"Labels": labels}, "State": {"Running": running}, "Mounts": [
+def container(name, *mounts, labels=None, running=True, image="app"):
+    return {"Name": "/" + name, "Config": {"Labels": labels, "Image": image}, "State": {"Running": running}, "Mounts": [
         {"Type": kind, "Source": str(source), "Destination": target, "Name": os.path.basename(str(source))}
         for kind, source, target in mounts]}
 
@@ -37,6 +39,15 @@ def container(name, *mounts, labels=None, running=True):
 def write(path, text="x"):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
+    return str(path)
+
+
+def make_tar(path, names):
+    with tarfile.open(path, "w:gz") as archive:
+        for name in names:
+            info = tarfile.TarInfo(name)
+            info.size = 1
+            archive.addfile(info, io.BytesIO(b"x"))
     return str(path)
 
 
@@ -323,6 +334,48 @@ def test_main(machine, tmp_path, capsys):
 def test_missing_program():
     with pytest.raises(u.Stop, match="not installed"):
         u.run("no-such-program-here")
+
+
+def test_tar(machine, tmp_path, capsys):
+    # Like offen/docker-volume-backup: volumes mounted under /backup in the backup container,
+    # and the archive names them by that path. The archive folder and socket are not data.
+    write(tmp_path / "good/a.txt")
+    write(tmp_path / "config/settings")
+    write(tmp_path / "lost/a.txt")
+    machine([
+        container("app", ("volume", tmp_path / "good", "/data"), ("volume", tmp_path / "lost", "/lost")),
+        container("backup", ("volume", tmp_path / "good", "/backup/app"), ("bind", tmp_path / "config", "/backup/config"),
+            ("bind", tmp_path / "archives", "/archive"), ("bind", "/var/run/docker.sock", "/var/run/docker.sock"), image="offen/docker-volume-backup"),
+    ], ["good", "lost"])
+    archive = make_tar(tmp_path / "backup.tar.gz", ["/backup/app/a.txt", "backup/config/settings", "/backup/app/../lost/a.txt"])
+    assert u.main(["--tar", archive]) == 1
+    out = capsys.readouterr().out
+    assert "tar backup.tar.gz" in out and "lost" in out and "1 of 3 need attention" in out
+    assert str(tmp_path / "archives") in out
+
+
+def test_tar_without_a_backup_container(machine, tmp_path, capsys):
+    write(tmp_path / "good/a.txt")
+    write(tmp_path / "archives/old.tar.gz")
+    machine([container("app", ("volume", tmp_path / "good", "/backup/app"),
+            ("bind", tmp_path / "archives", "/archive"))], ["good"])
+    archive = make_tar(tmp_path / "backup.tar.gz", ["./backup/app/a.txt"])
+    assert u.main(["--tar", archive]) == 1
+    out = capsys.readouterr().out
+    assert str(tmp_path / "archives") in out and "1 of 2 need attention" in out
+
+
+def test_tar_paths(tmp_path):
+    archive = make_tar(tmp_path / "backup.tar.gz", ["/backup/app/uploads/b.txt", "/srv/data/c.txt"])
+    mounts = [("/backup/app", "/host/app"), ("/backup/app/uploads", "/host/uploads")]
+    assert list(u.tar(archive, mounts)[0].paths) == ["/host/uploads/b.txt", "/srv/data/c.txt"]
+    with pytest.raises(u.Stop, match="could not tell"):
+        list(u.tar(archive, [("/backup/app", "/one"), ("/backup/app", "/two")])[0].paths)
+    encrypted = write(tmp_path / "backup.tar.gz.gpg", "not a tar")
+    with pytest.raises(u.Stop, match="decrypt it first"):
+        list(u.tar(encrypted, [])[0].paths)
+    with pytest.raises(u.Stop, match="cannot read"):
+        u.tar(str(tmp_path / "nope.tar.gz"), [])
 
 
 def test_sizes_and_ages():
