@@ -591,7 +591,7 @@ def main(argv: list[str] | None = None) -> int:
         backups += [b for f in args.tar for b in tar(f, mounts)]
         backups += [b for c in args.kopia for b in kopia(c, args.host)]
         backups += [b for f in args.files for b in file_list(f)]
-                compare(items, scan(items, args.ignore), backups, args.map, args.max_age, now)
+        compare(items, scan(items, args.ignore), backups, args.map, args.max_age, now)
     except Stop as e:
         print(f"unbacked: {printable(str(e))}", file=sys.stderr)
         return 2
