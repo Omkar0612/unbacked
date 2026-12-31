@@ -579,7 +579,7 @@ def main(argv: list[str] | None = None) -> int:
     source = parser.add_argument_group("backups to look in (give at least one, each can be repeated)")
     source.add_argument("--restic", action="append", nargs="?", const="", default=[], metavar="REPO",
                         help="a restic repository. Without REPO, the one in RESTIC_REPOSITORY")
-        source.add_argument("--tar", action="append", default=[], metavar="FILE", help="a tar archive, such as one made by offen/docker-volume-backup; can be given more than once")
+    source.add_argument("--tar", action="append", default=[], metavar="FILE", help="a tar archive, such as one made by offen/docker-volume-backup; can be given more than once")
     source.add_argument("--borg", action="append", default=[], metavar="REPO", help="a Borg 1.x or 2.x repository")
     source.add_argument("--kopia", action="append", nargs="?", const="", default=[], metavar="CONFIG",
                         help="a Kopia config file. Without CONFIG, the connected repository")
