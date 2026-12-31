@@ -62,7 +62,7 @@ try:
     saved = [where[volumes[0]], where[volumes[1]], f"{root}/config"]
     sh("restic", "init")
     sh("restic", "backup", *saved, "--exclude", "uploads")
-        with tarfile.open(f"{root}/backup.tar.gz", "w:gz") as archive:
+    with tarfile.open(f"{root}/backup.tar.gz", "w:gz") as archive:
         for arcname, path in [("backup/pg", saved[0]), ("backup/files", saved[1]), ("backup/config", saved[2])]:
             archive.add(path, arcname=arcname, filter=lambda info: None if "uploads" in info.name.split("/") else info)
     if sh("borg", "--version").startswith("borg 2."):
