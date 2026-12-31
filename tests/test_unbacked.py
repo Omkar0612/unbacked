@@ -323,7 +323,8 @@ def test_tar(machine, tmp_path, capsys):
     write(tmp_path / "lost/a.txt")
     machine([
         container("app", ("volume", tmp_path / "good", "/data"), ("volume", tmp_path / "lost", "/lost")),
-        container("backup", ("volume", tmp_path / "good", "/backup/app"), ("bind", tmp_path / "config", "/backup/config"), ("bind", tmp_path / "archives", "/archive"), ("bind", "/var/run/docker.sock", "/var/run/docker.sock"), image="offen/docker-volume-backup"),
+        container("backup", ("volume", tmp_path / "good", "/backup/app"), ("bind", tmp_path / "config", "/backup/config"),
+            ("bind", tmp_path / "archives", "/archive"), ("bind", "/var/run/docker.sock", "/var/run/docker.sock"), image="offen/docker-volume-backup"),
     ], ["good", "lost"])
     archive = make_tar(tmp_path / "backup.tar.gz", ["/backup/app/a.txt", "backup/config/settings", "/backup/app/../lost/a.txt"])
     assert u.main(["--tar", archive]) == 1
@@ -335,7 +336,8 @@ def test_tar(machine, tmp_path, capsys):
 def test_tar_without_a_backup_container(machine, tmp_path, capsys):
     write(tmp_path / "good/a.txt")
     write(tmp_path / "archives/old.tar.gz")
-    machine([container("app", ("volume", tmp_path / "good", "/backup/app"), ("bind", tmp_path / "archives", "/archive"))], ["good"])
+    machine([container("app", ("volume", tmp_path / "good", "/backup/app"),
+            ("bind", tmp_path / "archives", "/archive"))], ["good"])
     archive = make_tar(tmp_path / "backup.tar.gz", ["./backup/app/a.txt"])
     assert u.main(["--tar", archive]) == 1
     out = capsys.readouterr().out
