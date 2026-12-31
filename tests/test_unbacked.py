@@ -329,14 +329,17 @@ def test_tar(machine, tmp_path, capsys):
     assert u.main(["--tar", archive]) == 1
     out = capsys.readouterr().out
     assert "tar backup.tar.gz" in out and "lost" in out and "1 of 3 need attention" in out
+    assert str(tmp_path / "archives") in out
 
 
 def test_tar_without_a_backup_container(machine, tmp_path, capsys):
     write(tmp_path / "good/a.txt")
-    machine([container("app", ("volume", tmp_path / "good", "/backup/app"))], ["good"])
+    write(tmp_path / "archives/old.tar.gz")
+    machine([container("app", ("volume", tmp_path / "good", "/backup/app"), ("bind", tmp_path / "archives", "/archive"))], ["good"])
     archive = make_tar(tmp_path / "backup.tar.gz", ["./backup/app/a.txt"])
-    assert u.main(["--tar", archive]) == 0
-    assert "Nothing is missing." in capsys.readouterr().out
+    assert u.main(["--tar", archive]) == 1
+    out = capsys.readouterr().out
+    assert str(tmp_path / "archives") in out and "1 of 2 need attention" in out
 
 
 def test_tar_paths(tmp_path):

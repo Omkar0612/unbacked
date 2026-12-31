@@ -92,7 +92,7 @@ def is_under(path: str, folder: str) -> bool:
     return path == folder or path.startswith(folder.rstrip("/") + "/")
 
 
-def docker_items(docker: str = "docker", skipped: set[str] | None = None, mounts: list[tuple[str, str]] | None = None) -> list[Item]:
+def docker_items(docker: str = "docker", skipped: set[str] | None = None, mounts: list[tuple[str, str]] | None = None, archives: set[str] | None = None) -> list[Item]:
     """Lists what Docker uses. Folders of the system itself go into `skipped`."""
     items: dict[str, Item] = {}
     found_mounts: list[tuple[bool, str, str]] = []  # from a backup container, where it was mounted, and the host path
@@ -118,9 +118,9 @@ def docker_items(docker: str = "docker", skipped: set[str] | None = None, mounts
             target = posixpath.normpath(target) if target else ""
             # Where a backup container saw each volume is how a tar archive names it. The archive folder
             # itself and system mounts such as the Docker socket are not data being backed up.
-            if mounts is not None and source and target not in ("", "/") and not is_under(target, "/archive") and (mount["Type"] == "volume" or is_under(target, "/backup") or not any(is_under(source, s) for s in SYSTEM)):
+            if mounts is not None and source and target not in ("", "/") and not (is_backup and is_under(target, "/archive")) and (mount["Type"] == "volume" or is_under(target, "/backup") or not any(is_under(source, s) for s in SYSTEM)):
                 found_mounts.append((is_backup, target, os.path.realpath(source)))
-            if looks_backup and source and is_under(target, "/archive"):
+            if is_backup and source and is_under(target, "/archive"):
                 archive_sources.add(os.path.realpath(source))
                 continue  # the folder the backups are written to is not data needing a backup
             if mount["Type"] == "volume":
@@ -163,6 +163,8 @@ def docker_items(docker: str = "docker", skipped: set[str] | None = None, mounts
         # With no backup container to go by, a mount under /backup is the best sign of one.
         mounts.extend(dict.fromkeys((target, source) for is_backup, target, source in found_mounts if is_backup or not backup_container and is_under(target, "/backup")))
     # A folder inside another one that is also listed would be counted twice.
+    if archives is not None:
+        archives.update(s for s in archive_sources if not any(is_under(p, s) for p in items))
     return [i for i in items.values() if not any(i is not o and o.path and is_under(i.path, o.path) for o in items.values())]
 
 
@@ -484,7 +486,7 @@ def printable(text: str) -> str:
     return "".join(c if c.isprintable() else "?" for c in text)
 
 
-def report(items: list[Item], backups: list[Backup], now: dt.datetime, skipped: Iterable[str] = ()) -> str:
+def report(items: list[Item], backups: list[Backup], now: dt.datetime, skipped: Iterable[str] = (), archives: Iterable[str] = ()) -> str:
     out = [f"Checked against {len(backups)} backup{'' if len(backups) == 1 else 's'}: " + ", ".join(
         f"{b.label} from {b.time:%Y-%m-%d %H:%M}" for b in sorted(backups, key=lambda b: b.time, reverse=True)), ""]
     for status, meaning in MEANING.items():
@@ -514,6 +516,8 @@ def report(items: list[Item], backups: list[Backup], now: dt.datetime, skipped: 
         out.append("")
     if skipped:
         out += ["Skipped, because they belong to the system: " + ", ".join(sorted(skipped)), ""]
+    if archives:
+        out += ["Left out, because the backup container writes its archives there: " + ", ".join(sorted(archives)), ""]
     bad = sum(i.status in BAD for i in items)
     unknown = sum(i.status == "UNKNOWN" for i in items)
     summary = [f"{bad} of {len(items)} need attention."] if bad else [] if unknown else ["Nothing is missing."]
@@ -525,10 +529,10 @@ def printable_lines(text: list[str]) -> str:
     return "\n".join(printable(line) for line in text)
 
 
-def as_json(items: list[Item], backups: list[Backup], skipped: Iterable[str] = ()) -> str:
+def as_json(items: list[Item], backups: list[Backup], skipped: Iterable[str] = (), archives: Iterable[str] = ()) -> str:
     return json.dumps({
         "backups": [{"name": b.label, "time": b.time.isoformat()} for b in backups],
-        "skipped": sorted(skipped),
+        "skipped": sorted(skipped), "archives": sorted(archives),
         "items": [{
             "status": i.status, "name": i.name, "kind": i.kind, "path": i.path, "containers": i.containers,
             "database": i.database or None, "files": i.files, "bytes": i.size, "missing": len(i.missing),
@@ -578,7 +582,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         mounts: list[tuple[str, str]] = []  # filled in by docker_items below, before any archive is listed
         skipped: set[str] = set()
-        items = docker_items(args.docker, skipped, mounts)
+        archives: set[str] = set()
+        items = docker_items(args.docker, skipped, mounts, archives)
         backups = [b for r in args.restic for b in restic(r, args.host)]
         backups += [b for r in args.borg for b in borg(r, args.host)]
         backups += [b for f in args.tar for b in tar(f, mounts)]
@@ -588,7 +593,7 @@ def main(argv: list[str] | None = None) -> int:
     except Stop as e:
         print(f"unbacked: {printable(str(e))}", file=sys.stderr)
         return 2
-    print(as_json(items, backups, skipped) if args.json else report(items, backups, now, skipped))
+    print(as_json(items, backups, skipped, archives) if args.json else report(items, backups, now, skipped, archives))
     statuses = {i.status for i in items}
     return 1 if statuses & set(BAD) else 2 if "UNKNOWN" in statuses else 0
 
