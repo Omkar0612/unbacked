@@ -62,11 +62,19 @@ try:
     saved = [where[volumes[0]], where[volumes[1]], f"{root}/config"]
     sh("restic", "init")
     sh("restic", "backup", *saved, "--exclude", "uploads")
-    sh("borg", "init", "--encryption=none", f"{root}/borg")
-    sh("borg", "create", "--exclude", "*/uploads", f"{root}/borg::docker-2026-12-26", *saved)
-    with tarfile.open(f"{root}/backup.tar.gz", "w:gz") as archive:
+        with tarfile.open(f"{root}/backup.tar.gz", "w:gz") as archive:
         for arcname, path in [("backup/pg", saved[0]), ("backup/files", saved[1]), ("backup/config", saved[2])]:
             archive.add(path, arcname=arcname, filter=lambda info: None if "uploads" in info.name.split("/") else info)
+    if sh("borg", "--version").startswith("borg 2."):
+        # Borg 2 has no unencrypted mode, and a series reuses one archive name.
+        os.environ["BORG_PASSPHRASE"] = "test"
+        sh("borg", "-r", f"{root}/borg", "repo-create", "--encryption=authenticated-sha256")
+        sh("borg", "-r", f"{root}/borg", "create", "docker", f"{root}/config")
+        time.sleep(1.1)
+        sh("borg", "-r", f"{root}/borg", "create", "--exclude", "*/uploads", "docker", *saved)
+    else:
+        sh("borg", "init", "--encryption=none", f"{root}/borg")
+        sh("borg", "create", "--exclude", "*/uploads", f"{root}/borg::docker-2026-12-26", *saved)
     kopia = ["kopia", "--config-file", f"{root}/kopia.config"]
     sh(*kopia, "repository", "create", "filesystem", "--path", f"{root}/kopia")
     sh(*kopia, "policy", "set", f"{root}/config", "--add-ignore", "uploads")
