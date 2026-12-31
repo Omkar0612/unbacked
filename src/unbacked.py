@@ -423,7 +423,7 @@ def report(items: list[Item], backups: list[Backup], now: dt.datetime, skipped: 
             if item.sqlite:
                 names = ", ".join(os.path.relpath(p, item.path) if p != item.path else os.path.basename(p) for p in sorted(item.sqlite)[:3])
                 more = f" and {len(item.sqlite) - 3} more" if len(item.sqlite) > 3 else ""
-                out.append(f"      SQLite was in use when this was copied, so the copy may be damaged: {names}{more}. Back up a dump or stop the app first.")
+                out.append(f"      SQLite is in use, so a copy made while it runs may be damaged: {names}{more}. Back up a dump or stop the app first.")
         out.append("")
     if skipped:
         out += ["Skipped, because they belong to the system: " + ", ".join(sorted(skipped)), ""]
