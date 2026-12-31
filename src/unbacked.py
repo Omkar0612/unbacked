@@ -119,7 +119,7 @@ def docker_items(docker: str = "docker", skipped: set[str] | None = None, mounts
             # Where a backup container saw each volume is how a tar archive names it. The archive folder
             # itself and system mounts such as the Docker socket are not data being backed up.
             if (mounts is not None and source and target not in ("", "/") and not (is_backup and is_under(target, "/archive"))
-                    and (mount["Type"] == "volume" or is_under(target, "/backup") or not any(is_under(source, s) for s in SYSTEM)):
+                    and (mount["Type"] == "volume" or is_under(target, "/backup") or not any(is_under(source, s) for s in SYSTEM))):
                 found_mounts.append((is_backup, target, os.path.realpath(source)))
             if is_backup and source and is_under(target, "/archive"):
                 archive_sources.add(os.path.realpath(source))
