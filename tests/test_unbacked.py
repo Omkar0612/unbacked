@@ -48,6 +48,28 @@ def check(paths, age=dt.timedelta(), maps=(), ignore=(), later=True):
     return {i.name: i for i in items}
 
 
+def test_sqlite_copied_while_in_use(machine, tmp_path):
+    app = write(tmp_path / "data/app.db")
+    write(tmp_path / "data/app.db-wal")
+    old = write(tmp_path / "data/old.db")
+    write(tmp_path / "data/old.db-journal")
+    plain = write(tmp_path / "data/plain.db")
+    machine([container("app", ("volume", tmp_path / "data", "/data"))], ["data"])
+    item = check([app, old, plain])["data"]
+    assert sorted(os.path.basename(p) for p in item.sqlite) == ["app.db", "old.db"]
+    text = u.report([item], [u.Backup("b", NOW, [])], NOW)
+    assert "SQLite is in use, so a copy made while it runs may be damaged" in text and "app.db" in text
+    data = json.loads(u.as_json([item], [u.Backup("b", NOW, [])]))
+    assert sorted(os.path.basename(p) for p in data["items"][0]["sqlite_in_use"]) == ["app.db", "old.db"]
+
+
+def test_sqlite_not_in_backup_does_not_warn(machine, tmp_path):
+    write(tmp_path / "data/app.db")
+    write(tmp_path / "data/app.db-wal")
+    machine([container("app", ("volume", tmp_path / "data", "/data"))], ["data"])
+    assert check([])["data"].sqlite == []
+
+
 def test_statuses(machine, tmp_path):
     saved = write(tmp_path / "good/a.txt")
     half = write(tmp_path / "half/a.txt")

@@ -24,7 +24,7 @@ OK  In the latest backup
 2 of 4 need attention.
 ```
 
-A file that was there before the backup, such as a database in use, counts as missing. Files made after it are listed under `MOSTLY`. Some programs replace a file each time they save it, and then it looks new. So if the same file is still listed there after the next backup, your backup leaves it out.
+A file that was there before the backup, such as a database in use, counts as missing. Files made after it are listed under `MOSTLY`. Some programs replace a file each time they save it, and then it looks new. So if the same file is still listed there after the next backup, your backup leaves it out. It also warns when a backed up SQLite file has a wal or journal file beside it, because that shows the database was in use and the copy may be damaged.
 
 The names above are made up.
 
