@@ -58,7 +58,7 @@ def test_sqlite_copied_while_in_use(machine, tmp_path):
     item = check([app, old, plain])["data"]
     assert sorted(os.path.basename(p) for p in item.sqlite) == ["app.db", "old.db"]
     text = u.report([item], [u.Backup("b", NOW, [])], NOW)
-    assert "SQLite was in use" in text and "app.db" in text
+    assert "SQLite is in use, so a copy made while it runs may be damaged" in text and "app.db" in text
     data = json.loads(u.as_json([item], [u.Backup("b", NOW, [])]))
     assert sorted(os.path.basename(p) for p in data["items"][0]["sqlite_in_use"]) == ["app.db", "old.db"]
 
