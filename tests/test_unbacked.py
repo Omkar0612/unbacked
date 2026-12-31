@@ -258,6 +258,27 @@ def test_borg(monkeypatch):
     assert list(found[0].paths) == ["/srv/a"]
 
 
+def test_borg2(monkeypatch):
+    # Borg 2 archives in a series share a name, so the newest is picked by start time and read by id.
+    archives = [{"name": "docker", "id": i, "time": s, "hostname": "box"} for i, s in [
+        ("aaaa", "2026-12-01T03:00:00.000000"), ("bbbb", "2026-12-02T03:00:00.000000")]]
+    commands = []
+
+    def run(*command):
+        commands.append(command)
+        return "borg 2.0.0b25\n" if "--version" in command else json.dumps({"archives": archives})
+    monkeypatch.setattr(u, "run", run)
+    monkeypatch.setattr(u, "lines", lambda *c: commands.append(c) or iter([
+        '{"type":"d","path":"srv"}',
+        '{"type":"-","path":"srv/a"}']))
+    found = u.borg("/repo", "box")
+    assert [b.label for b in found] == ["borg docker"]
+    assert list(found[0].paths) == ["/srv/a"]
+    assert commands == [("borg", "--version"),
+                        ("borg", "-r", "/repo", "repo-list", "--json", "--format", "{hostname}"),
+                        ("borg", "-r", "/repo", "list", "--json-lines", "aid:bbbb")]
+
+
 def test_kopia(monkeypatch):
     def snapshot(id, when, host, path, root, kind="d"):
         return {"id": id, "startTime": when, "source": {"host": host, "userName": "root", "path": path},
