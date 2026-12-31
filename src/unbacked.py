@@ -335,6 +335,37 @@ def tar(name: str, mounts: list[tuple[str, str]]) -> list[Backup]:
             raise Stop(f"could not read {name} as a tar archive. Gzip, bzip2 and xz archives can be read; if this one is encrypted, decrypt it first. ({e})") from e
 
     return [Backup(f"tar {os.path.basename(name.rstrip('/'))}", when, paths())]
+def kopia(config: str, host: str) -> list[Backup]:
+    # Only listing commands, and no maintenance: looking must not change the repository.
+    base = ["kopia", "--no-auto-maintenance", "--no-persist-credentials",
+            *(["--config-file", config] if config else [])]
+    # An interrupted snapshot is not a backup. As the newest one, it would hide the last complete one.
+    found = [{**s, "hostname": (s.get("source") or {}).get("host")}
+             for s in json.loads(run(*base, "snapshot", "list", "--all", "--show-identical", "--json")) or []
+             if not s.get("incomplete")]
+    newest: dict[tuple, dict] = {}
+    for snapshot in only_this_host(found, host, "kopia"):
+        source = snapshot["source"]
+        job = (source.get("userName"), source["path"])  # each folder that is saved on its own
+        if job not in newest or parse_time(snapshot["startTime"]) > parse_time(newest[job]["startTime"]):
+            newest[job] = snapshot
+
+    def paths(snapshot: dict) -> Iterator[str]:
+        root, folder = snapshot["rootEntry"], snapshot["source"]["path"].rstrip("/")
+        if root.get("type") != "d":  # a snapshot of one file or link, which the manifest itself names
+            yield folder or "/"
+            return
+        # kopia ls prints each path under the root object, folders with a trailing slash.
+        # A folder line never matches a file on this machine, so only real files can count.
+        for line in lines(*base, "ls", "--recursive", root["obj"]):
+            line = line.rstrip("\n")
+            if not line.startswith(root["obj"] + "/"):
+                raise Stop("kopia listed a path that this program cannot read")
+            if line.endswith("/"):
+                continue
+            yield folder + "/" + line[len(root["obj"]) + 1:].rstrip("/")
+
+    return [Backup(f"kopia {s['id'][:8]}", parse_time(s["startTime"]), paths(s)) for s in newest.values()]
 
 
 def file_list(name: str) -> list[Backup]:
@@ -528,6 +559,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="a restic repository. Without REPO, the one in RESTIC_REPOSITORY")
     source.add_argument("--borg", action="append", default=[], metavar="REPO", help="a Borg 1.x repository")
     source.add_argument("--tar", action="append", default=[], metavar="FILE", help="a tar archive, such as one made by offen/docker-volume-backup; can be given more than once")
+    source.add_argument("--kopia", action="append", nargs="?", const="", default=[], metavar="CONFIG",
+                        help="a Kopia config file. Without CONFIG, the connected repository")
     source.add_argument("--files", action="append", default=[], metavar="LIST",
                         help='a text file with one backed up path on each line, or "-" for standard input')
     parser.add_argument("--host", default=socket.gethostname(), help="the machine name in the backups (default: %(default)s)")
@@ -539,18 +572,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="output for another program")
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args(argv)
-    if not (args.restic or args.borg or args.tar or args.files):
-        parser.error("say where your backups are, with --restic, --borg, --tar or --files")
+    if not (args.restic or args.borg or args.tar or args.kopia or args.files):
+        parser.error("say where your backups are, with --restic, --borg, --tar, --kopia or --files")
     now = dt.datetime.now().astimezone()
     try:
         mounts: list[tuple[str, str]] = []  # filled in by docker_items below, before any archive is listed
+        skipped: set[str] = set()
+        items = docker_items(args.docker, skipped, mounts)
         backups = [b for r in args.restic for b in restic(r, args.host)]
         backups += [b for r in args.borg for b in borg(r, args.host)]
         backups += [b for f in args.tar for b in tar(f, mounts)]
+        backups += [b for c in args.kopia for b in kopia(c, args.host)]
         backups += [b for f in args.files for b in file_list(f)]
-        skipped: set[str] = set()
-        items = docker_items(args.docker, skipped, mounts)
-        compare(items, scan(items, args.ignore), backups, args.map, args.max_age, now)
+                compare(items, scan(items, args.ignore), backups, args.map, args.max_age, now)
     except Stop as e:
         print(f"unbacked: {printable(str(e))}", file=sys.stderr)
         return 2
