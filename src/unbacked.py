@@ -118,7 +118,8 @@ def docker_items(docker: str = "docker", skipped: set[str] | None = None, mounts
             target = posixpath.normpath(target) if target else ""
             # Where a backup container saw each volume is how a tar archive names it. The archive folder
             # itself and system mounts such as the Docker socket are not data being backed up.
-            if mounts is not None and source and target not in ("", "/") and not (is_backup and is_under(target, "/archive")) and (mount["Type"] == "volume" or is_under(target, "/backup") or not any(is_under(source, s) for s in SYSTEM)):
+            if (mounts is not None and source and target not in ("", "/") and not (is_backup and is_under(target, "/archive"))
+                    and (mount["Type"] == "volume" or is_under(target, "/backup") or not any(is_under(source, s) for s in SYSTEM)):
                 found_mounts.append((is_backup, target, os.path.realpath(source)))
             if is_backup and source and is_under(target, "/archive"):
                 archive_sources.add(os.path.realpath(source))
@@ -326,7 +327,8 @@ def tar(name: str, mounts: list[tuple[str, str]]) -> list[Backup]:
                         if is_under(path, target):
                             sources = by_target[target]
                             if len(sources) > 1:
-                                raise Stop(f"could not tell which folder {target} in {name} came from: it is mounted from {', '.join(sorted(sources))}. Give the mounts different names in the backup container.")
+                                raise Stop(f"could not tell which folder {target} in {name} came from: it is mounted from {', '.join(sorted(sources))}. "
+                               f"Give the mounts different names in the backup container.")
                             yield next(iter(sources)).rstrip("/") + path[len(target):] or "/"
                             break
                     else:
