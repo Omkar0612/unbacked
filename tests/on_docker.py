@@ -1,4 +1,4 @@
-"""Runs against real Docker, restic, Borg and tar. Needs root, because Docker's volumes belong to root.
+"""Runs against real Docker, restic, Borg, tar and Kopia. Needs root, because Docker's volumes belong to root.
 
     sudo -E python tests/on_docker.py [image]
 
@@ -49,7 +49,8 @@ try:
        "echo a > /files/a; echo b > /more/b; sleep 600")
     # A stopped backup container, as offen/docker-volume-backup would be: the saved volumes
     # mounted under /backup, and the archives folder at /archive.
-    sh("docker", "create", "--name", names[2], "-v", f"{volumes[0]}:/backup/pg", "-v", f"{volumes[1]}:/backup/files", "-v", f"{root}/config:/backup/config", "-v", f"{root}:/archive", "--entrypoint", "sh", image, "-c", "sleep 600")
+    sh("docker", "create", "--name", names[2], "-v", f"{volumes[0]}:/backup/pg", "-v", f"{volumes[1]}:/backup/files", "-v", f"{root}/config:/backup/config",
+        "-v", f"{root}:/archive", "--entrypoint", "sh", image, "-c", "sleep 600")
     time.sleep(8)  # lets the database write its first files
     sh("docker", "exec", names[0], "sh", "-c", "echo x > /var/lib/postgresql/data/extra")
     where = {v: json.loads(sh("docker", "volume", "inspect", v))[0]["Mountpoint"] for v in volumes}
