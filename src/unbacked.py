@@ -112,7 +112,6 @@ def docker_items(docker: str = "docker", skipped: set[str] | None = None, mounts
         name = container["Name"].lstrip("/")
         is_backup = "docker-volume-backup" in (container["Config"].get("Image") or "")
         backup_container = backup_container or is_backup
-        looks_backup = is_backup or any(is_under(posixpath.normpath(m.get("Destination") or ""), "/backup") for m in container.get("Mounts") or [])
         for mount in container.get("Mounts") or []:
             source, target = mount.get("Source") or "", mount.get("Destination") or ""
             target = posixpath.normpath(target) if target else ""
